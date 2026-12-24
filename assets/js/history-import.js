@@ -143,7 +143,7 @@ function parseFlexDate(s) {
     jul:7,'juil':7,août:8,aug:8,sep:9,oct:10,nov:11,déc:12,dec:12};
   m = s.toLowerCase().match(/^([a-zéûî\.]+)[.\-\s]+(\d{2,4})$/);
   if (m) {
-    const key = m[1].replace('.','');
+    const key = m[1].replace('.','').replace(/^juill.*/, 'juil').replace(/^f[eé]v.*/, 'fév').replace(/^d[eé]c.*/, 'déc').replace(/^ao[uû].*/, 'août');
     const mo = frMonths[key] || frMonths[key.slice(0,3)];
     if (mo) {
       let yr = parseInt(m[2]);

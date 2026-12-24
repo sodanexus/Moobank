@@ -308,155 +308,11 @@ function closeMobileActions() {
 
 function runMobileAction(action) {
   if (!document.getElementById('mobileActionsModal')?.classList.contains('open')) return;
-  if (!['position', 'account', 'recap', 'export', 'signout'].includes(action)) return;
+  if (!['position', 'account', 'export', 'signout'].includes(action)) return;
   closeMobileActions();
   if (action === 'position' || action === 'account') openModal(action);
-  else if (action === 'recap') exportAiRecap();
   else if (action === 'export') exportDataBackup();
   else if (action === 'signout') signOut();
-}
-
-// ─── RÉCAP TEXTE POUR UNE IA ─────────────────────────────────────────────────
-// Fichier lisible, sans email ni identifiants. Couvre tout le patrimoine,
-// indépendamment des filtres affichés. N'écrit rien en base.
-function buildAiRecap(now = new Date()) {
-  simEnsureContributionPlan();
-  // Espaces insécables remplacées pour un texte brut propre.
-  const clean = text => String(text).replace(/[\u00a0\u202f]/g, ' ');
-  const oneLine = text => String(text ?? '').replace(/\s+/g, ' ').trim();
-  const eur = n => clean(fmtEur(n));
-  const unitPrice = n => clean(fmtPrice(n));
-  const signed = n => (n > 0 ? '+' : '') + eur(n);
-  const pct = n => clean(fmt(n, 1)) + ' %';
-  const qty = n => clean(new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 8 }).format(n));
-  const day = value => {
-    const date = new Date(value);
-    return value && Number.isFinite(date.getTime())
-      ? date.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })
-      : 'date inconnue';
-  };
-  const total = computeTotalPatrimoine();
-  const share = value => total > 0 ? pct(value / total * 100) : '—';
-  const performance = (value, cost) => cost > 0
-    ? `${signed(value - cost)} (${value >= cost ? '+' : ''}${pct((value - cost) / cost * 100)})`
-    : 'inconnue';
-  const valueOf = p => (Number(p.current) || 0) * (Number(p.qty) || 0);
-  const costOf = p => (Number(p.price) || 0) * (Number(p.qty) || 0);
-
-  const lines = [];
-  const add = (...rows) => lines.push(...rows);
-  const section = title => add('', `=== ${title} ===`);
-
-  add(`RÉCAP DE MON PATRIMOINE — ${day(now)}`,
-    '',
-    'Contexte : export de mon application de suivi. Montants en euros.',
-    'Donne-moi ton avis : répartition, diversification, concentration, points à améliorer.',
-    'Pose-moi d’abord les questions utiles (âge, revenus, dépenses, projets, horizon, tolérance au risque).',
-    'Limites : les soldes des livrets, de l’immobilier et « Autre » sont saisis à la main ; les cours peuvent dater.');
-  if (_usingCachedData) add('Attention : données issues de la copie locale, peut-être pas à jour.');
-
-  const known = positions.filter(p => p.price > 0);
-  const cost = known.reduce((sum, p) => sum + costOf(p), 0);
-  section('VUE GLOBALE');
-  add(`Patrimoine total : ${eur(total)}`,
-    `Capital investi (lignes avec PRU connu) : ${cost > 0 ? eur(cost) : 'inconnu'}`,
-    `Plus-value latente : ${performance(known.reduce((sum, p) => sum + valueOf(p), 0), cost)}`);
-
-  section('RÉPARTITION PAR POCHE');
-  const buckets = simGetPortfolioBuckets().sort((a, b) => b.value - a.value);
-  if (!buckets.length) add('Aucun compte.');
-  buckets.forEach(b => add(`- ${b.label} : ${eur(b.value)} (${share(b.value)})`));
-
-  section('COMPTES ET LIGNES');
-  if (!accounts.length) add('Aucun compte.');
-  [...accounts].sort((a, b) => accountValue(b) - accountValue(a)).forEach(account => {
-    const value = accountValue(account);
-    add('', `${oneLine(account.name)} [${simTypeLabel(account.type)}] : ${eur(value)} (${share(value)} du total)`);
-    if (FIXED_ACCOUNT_TYPES.has(account.type)) { add('  Solde saisi manuellement.'); return; }
-    const owned = positions.filter(p => p.accountId === account.id).sort((a, b) => valueOf(b) - valueOf(a));
-    if (!owned.length) add('  Aucune ligne.');
-    owned.forEach(p => add(
-      `  - ${oneLine(p.name) || p.symbol} (${p.symbol})`,
-      `    Quantité ${qty(p.qty)} | PRU ${p.price > 0 ? unitPrice(p.price) : 'inconnu'} | Cours ${unitPrice(p.current)} (${day(p.lastUpdated)})`,
-      `    Valeur ${eur(valueOf(p))} | ${share(valueOf(p))} du total | Plus-value ${performance(valueOf(p), costOf(p))}`
-    ));
-  });
-
-  section('PLUS GROSSES LIGNES (tous comptes confondus)');
-  const bySymbol = new Map();
-  positions.forEach(p => {
-    const item = bySymbol.get(p.symbol) || { name: oneLine(p.name) || p.symbol, value: 0 };
-    item.value += valueOf(p);
-    bySymbol.set(p.symbol, item);
-  });
-  const top = [...bySymbol.entries()].sort((a, b) => b[1].value - a[1].value).slice(0, 10);
-  if (!top.length) add('Aucune ligne.');
-  top.forEach(([symbol, item], i) => add(`${i + 1}. ${item.name} (${symbol}) : ${eur(item.value)} (${share(item.value)})`));
-
-  section('VERSEMENTS MENSUELS PRÉVUS (plan enregistré sur cet appareil)');
-  let planned = 0;
-  accounts.forEach(account => {
-    const amount = simContributionAmount(account.id);
-    if (!amount) return;
-    planned += amount;
-    add(`- ${oneLine(account.name)} [${simTypeLabel(account.type)}] : ${eur(amount)} / mois`);
-  });
-  add(planned ? `Total : ${eur(planned)} / mois` : 'Aucun versement renseigné.');
-
-  section('PRÉLÈVEMENTS RÉCURRENTS');
-  let monthly = 0;
-  prelevements.forEach(p => {
-    const split = p.split > 1 ? p.split : 1;
-    const mine = (p.amount / split) * (PREL_FREQ_MONTHLY[p.freq] || 1);
-    monthly += mine;
-    add(`- ${oneLine(p.name)} [${PREL_CAT_LABELS[p.cat] || p.cat}] : ${eur(p.amount)}, ${p.freq}`
-      + (split > 1 ? `, partagé à ${split}` : '') + ` → ma part ${eur(mine)} / mois`);
-  });
-  add(prelevements.length ? `Total : ${eur(monthly)} / mois, soit ${eur(monthly * 12)} / an` : 'Aucun.');
-
-  section('OBJECTIFS');
-  if (!goals.length) add('Aucun.');
-  goals.forEach(g => add(`- ${oneLine(g.name)} : ${eur(g.current)} sur ${eur(g.target)}`
-    + (g.target > 0 ? ` (${pct(g.current / g.target * 100)})` : '')));
-
-  section('ÉVOLUTION DU PATRIMOINE (dernier relevé de chaque mois)');
-  add('La hausse inclut mes versements : ce n’est pas un rendement.');
-  const months = new Map();
-  [...patrimoineHistory].sort((a, b) => a.date.localeCompare(b.date))
-    .forEach(point => months.set(point.date.slice(0, 7), point));
-  if (!months.size) add('Aucun historique.');
-  months.forEach(point => add(`- ${point.date} : ${eur(Number(point.value))}`));
-
-  section('MOUVEMENTS ENREGISTRÉS');
-  if (!transactions.length) add('Aucun.');
-  const labels = { buy: 'Achat', sell: 'Vente', edit: 'Modification' };
-  [...transactions].sort((a, b) => b.ts - a.ts).forEach(tx => {
-    // Pour une modification, qty et price sont les nouveaux totaux de la ligne.
-    const detail = tx.type === 'edit'
-      ? `nouvelle quantité ${qty(tx.qty)}, nouveau PRU ${unitPrice(tx.price)}`
-      : `${qty(tx.qty)} × ${unitPrice(tx.price)}`;
-    add(`- ${day(tx.ts)} | ${labels[tx.type] || tx.type} | ${tx.symbol} | ${oneLine(tx.accountName)} | ${detail}`);
-  });
-
-  return lines.join('\n') + '\n';
-}
-
-function downloadTextFile(content, filename, type) {
-  const blob = new Blob([content], { type });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
-function exportAiRecap() {
-  // Le BOM évite des accents illisibles dans certains éditeurs.
-  downloadTextFile('\ufeff' + buildAiRecap(), `moobank-recap-${parisDateKey()}.txt`, 'text/plain;charset=utf-8');
-  showToast('✅ Récap texte téléchargé', 'success');
 }
 
 function exportDataBackup() {
@@ -473,7 +329,15 @@ function exportDataBackup() {
     goals,
     trajectoryPlan: { ...simContributionPlan }
   };
-  downloadTextFile(JSON.stringify(payload, null, 2), `moobank-backup-${parisDateKey()}.json`, 'application/json');
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `moobank-backup-${parisDateKey()}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
   showToast('✅ Sauvegarde JSON téléchargée', 'success');
 }
 
@@ -505,7 +369,7 @@ async function loadAllData(uid, signal) {
     const results = await Promise.race([
       Promise.all(tables.map(table => sb.from(table).select('*').eq('user_id', uid)
         .order(table === 'transactions' ? 'ts' : table === 'patrimoine_history' ? 'date' : 'created_at',
-          { ascending: table !== 'transactions' })
+          { ascending: table !== 'transactions' && table !== 'patrimoine_history' })
         .abortSignal(controller.signal))),
       stopped
     ]);
@@ -543,7 +407,9 @@ async function loadAllData(uid, signal) {
         ...(t.old_qty !== undefined && t.old_qty !== null ? { oldQty: t.old_qty } : {}),
         ...(t.old_price !== undefined && t.old_price !== null ? { oldPrice: t.old_price } : {}),
       })),
-      patrimoineHistory: histRes.data.map(h => ({ date: h.date, value: h.value })),
+      // Lu du plus récent au plus ancien (limite Supabase de 1000 lignes), puis trié.
+      patrimoineHistory: histRes.data.map(h => ({ date: h.date, value: h.value }))
+        .sort((a, b) => a.date.localeCompare(b.date)),
       goals: goalsRes.data.map(g => ({
         id: g.id, name: g.name, target: g.target, current: g.current,
         emoji: g.emoji, createdAt: new Date(g.created_at).getTime()
@@ -950,7 +816,6 @@ async function yfFetch(path) {
 }
 
 let eurRates = {};
-const EUR_FALLBACKS = { USD: 1.08, GBP: 0.86, CHF: 0.98, JPY: 160, CAD: 1.48, AUD: 1.65 };
 
 async function fetchEurRate(currency) {
   if (currency === 'EUR') return 1;
@@ -960,13 +825,13 @@ async function fetchEurRate(currency) {
     const rate = d?.chart?.result?.[0]?.meta?.regularMarketPrice;
     if (rate) { eurRates[currency] = rate; return rate; }
   } catch(e) { console.error('[Moobank] fetchEurRate error:', e); }
-  return EUR_FALLBACKS[currency] || 1;
+  return null; // jamais de taux inventé : on garde l'ancienne valeur
 }
 
 async function toEur(price, currency) {
   if (!currency || currency === 'EUR') return price;
   const rate = await fetchEurRate(currency);
-  return price / rate;
+  return rate ? price / rate : null;
 }
 
 async function fetchQuote(symbol) {
@@ -983,7 +848,9 @@ async function fetchQuote(symbol) {
     const change = price - prevClose;
     const changePercent = prevClose ? (change / prevClose) * 100 : 0;
     const priceEur = await toEur(price, currency);
-    return { symbol, price, currency, priceEur, change, changePercent };
+    // La variation est affichée en euros : on la convertit comme le cours.
+    const changeEur = priceEur != null ? change * (priceEur / price) : null;
+    return { symbol, price, currency, priceEur, change: changeEur, changePercent };
   } catch(e) { return null; }
 }
 
@@ -1003,6 +870,7 @@ async function fetchHistory(symbol) {
       if (!result.meta?.currency) continue;
       const { currency, unitFactor } = MoobankCore.normalizeQuoteCurrency(result.meta.currency);
       const rate = await fetchEurRate(currency);
+      if (!rate) continue;
       return valid.map(value => {
         const normalized = value * unitFactor;
         return currency === 'EUR' ? normalized : normalized / rate;
@@ -1160,7 +1028,7 @@ function renderSuggestions(results) {
       </div>
       <div class="sug-right">
         <div class="sug-price">${priceStr}</div>
-        <div class="sug-exch">${r.exchange || ''}</div>
+        <div class="sug-exch">${_esc(r.exchange || '')}</div>
       </div>
     </div>`;
   }).join('');
@@ -1446,9 +1314,11 @@ async function confirmPosition() {
     if (posSide === 'buy') {
       const pru = parseFloat(document.getElementById('pos-price').value);
       if (!pru || pru <= 0) throw new Error('PRU invalide');
-      const currentEur = selectedTicker.priceEur ?? selectedTicker.price ?? 0;
       const existing = positions.find(p => p.symbol === selectedTicker.symbol && p.accountId === accountId);
       const previous = existing ? { ...existing } : null;
+      // Jamais 0 ni un prix en devise étrangère si le cours n'est pas encore arrivé.
+      const currentEur = selectedTicker.priceEur || (await fetchQuote(selectedTicker.symbol))?.priceEur
+        || existing?.current || pru;
       let target;
       if (existing) {
         const newPRU = existing.price > 0
@@ -1590,9 +1460,10 @@ async function confirmLivretSolde(id) {
   const a = accounts.find(a => a.id === id);
   if (a) {
     const newSolde = parseFloat(input.value);
+    if (!Number.isFinite(newSolde)) { showToast('Saisissez un solde (0 si le compte est vide)', 'error'); return; }
     if (newSolde < 0) { showToast('Le solde ne peut pas être négatif', 'error'); return; }
     const prevSolde = a.solde;
-    a.solde = newSolde || 0;
+    a.solde = newSolde;
     try {
       await saveAccount(a);
     } catch(e) {
@@ -2439,7 +2310,7 @@ async function snapshotPatrimoine() {
   const last = patrimoineHistory[patrimoineHistory.length - 1];
   const _snapHistory = [...patrimoineHistory];
   if (last && last.date === today) {
-    patrimoineHistory[patrimoineHistory.length - 1].value = val;
+    patrimoineHistory[patrimoineHistory.length - 1] = { ...last, value: val };
   } else {
     patrimoineHistory.push({ date: today, value: val });
   }
@@ -2487,9 +2358,14 @@ function filterChartData(data, period) {
   const now = new Date();
   const cutoff = new Date(now);
   if (period === '1S') cutoff.setDate(now.getDate() - 7);
-  else if (period === '1M') cutoff.setMonth(now.getMonth() - 1);
-  else if (period === '3M') cutoff.setMonth(now.getMonth() - 3);
-  else if (period === '1A') cutoff.setFullYear(now.getFullYear() - 1);
+  else {
+    // Le 31 mars moins un mois doit donner fin février, pas début mars.
+    const months = { '1M': 1, '3M': 3, '1A': 12 }[period] || 0;
+    cutoff.setDate(1);
+    cutoff.setMonth(now.getMonth() - months);
+    const lastDay = new Date(cutoff.getFullYear(), cutoff.getMonth() + 1, 0).getDate();
+    cutoff.setDate(Math.min(now.getDate(), lastDay));
+  }
   const cutStr = parisDateKey(cutoff);
   return data.filter(d => d.date >= cutStr);
 }
