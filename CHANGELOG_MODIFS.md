@@ -1,3 +1,9 @@
+# Version 2.6.2 — Correctifs de fiabilité
+
+- Plus de taux de change de secours inventé ; variation du jour en euros.
+- Achat : le cours actuel n’est plus enregistré à 0 ou en devise.
+- Solde vide refusé, historique au-delà de 1000 points, périodes en fin de mois, mois français à l’import.
+
 # Version 2.6.1 — Courbe de patrimoine
 
 - Tracé lissé monotone, passant par les mesures sans dépassement entre deux valeurs.
