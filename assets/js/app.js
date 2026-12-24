@@ -1119,17 +1119,6 @@ function sellAll() {
   checkAddPosReady();
 }
 
-// Vente depuis une ligne : titre et compte déjà remplis, aucune recherche.
-function openSellPosition(id) {
-  const p = positions.find(p => p.id === id);
-  if (!p) return;
-  openModal('position');
-  document.getElementById('pos-account').value = p.accountId;
-  setPosSide('sell');
-  selectTicker({ symbol: p.symbol, name: p.name || p.symbol, exchange: p.exchange, currency: p.currency, priceEur: p.current });
-  setTimeout(() => document.getElementById('pos-qty').focus(), TIMING_LIVRET_FOCUS);
-}
-
 function onPosAccountChange() {
   checkExistingPos();
   checkAddPosReady();
@@ -1435,27 +1424,7 @@ async function confirmPosition() {
       if (qty > existing.qty) throw new Error(`Vente supérieure à la quantité détenue (${existing.qty})`);
       const sellPrice = parseFloat(document.getElementById('pos-price').value);
       if (!sellPrice || sellPrice <= 0) throw new Error('Prix de vente invalide');
-      const previous = { ...existing };
-      const fullSell = Math.abs(qty - existing.qty) < 0.000001;
-      const tx = { id: crypto.randomUUID(), type: 'sell', symbol: existing.symbol, name: existing.name, qty, price: sellPrice, accountName: accName, ts: Date.now() };
-      const target = fullSell ? null : {
-        ...existing,
-        qty: parseFloat((existing.qty - qty).toFixed(8)),
-      };
-
-      await MoobankCore.runCompensatedOperation({
-        commit: () => fullSell ? deletePositionDB(existing.id) : savePosition(target),
-        audit: () => saveTransaction(tx),
-        rollback: () => savePosition(previous),
-      });
-
-      if (fullSell) {
-        positions = positions.filter(p => p.id !== existing.id);
-        delete positionHistory[existing.id];
-      } else {
-        Object.assign(existing, target);
-      }
-      transactions.unshift(tx);
+      await recordSale(existing, qty, sellPrice);
       successMessage = '✅ Vente enregistrée';
     }
   } catch(e) {
@@ -1477,15 +1446,38 @@ async function confirmPosition() {
   showToast(successMessage, 'success');
 }
 
+// Enregistre une vente : quantité réduite (ou ligne retirée) et mouvement.
+async function recordSale(existing, qty, sellPrice) {
+  const previous = { ...existing };
+  const fullSell = Math.abs(qty - existing.qty) < 0.000001;
+  const tx = { id: crypto.randomUUID(), type: 'sell', symbol: existing.symbol, name: existing.name, qty, price: sellPrice, accountName: getAccountName(existing.accountId), ts: Date.now() };
+  const target = fullSell ? null : { ...existing, qty: parseFloat((existing.qty - qty).toFixed(8)) };
+
+  await MoobankCore.runCompensatedOperation({
+    commit: () => fullSell ? deletePositionDB(existing.id) : savePosition(target),
+    audit: () => saveTransaction(tx),
+    rollback: () => savePosition(previous),
+  });
+
+  if (fullSell) {
+    positions = positions.filter(p => p.id !== existing.id);
+    delete positionHistory[existing.id];
+  } else {
+    Object.assign(existing, target);
+  }
+  transactions.unshift(tx);
+}
+
 // ─── DELETE ───────────────────────────────────────────────────────────────────
 async function deletePosition(id) {
   const p = positions.find(p => p.id === id);
   if (!p) return;
-  if (!confirm(`Supprimer la position ${p.symbol} (${p.qty} titre${p.qty > 1 ? 's' : ''}) ?`)) return;
-  try { await deletePositionDB(id); } catch(e) { console.error('[Moobank] deletePosition error:', e); showToast('Erreur : suppression impossible.', 'error'); return; }
+  if (!confirm(`Supprimer la position ${p.symbol} (${p.qty} titre${p.qty > 1 ? 's' : ''}) ?`)) return false;
+  try { await deletePositionDB(id); } catch(e) { console.error('[Moobank] deletePosition error:', e); showToast('Erreur : suppression impossible.', 'error'); return false; }
   delete positionHistory[id];
   positions = positions.filter(p => p.id !== id);
   afterPortfolioChange();
+  return true;
 }
 async function deleteAccount(id) {
   const a = accounts.find(a => a.id === id);
@@ -1767,7 +1759,7 @@ function renderPositions() {
       <td class="pnl">${pnlDisplay}</td>
       <td>${pctDisplay}</td>
       <td>${sparklineSVG(hist,sparkColor)}</td>
-      <td><div class="position-row-actions"><button class="del-btn row-action" onclick="openEditPosition('${p.id}')" title="Ajouter un achat ou corriger">✏️</button><button class="del-btn row-action" onclick="openSellPosition('${p.id}')" title="Vendre">Vendre</button><button class="del-btn" onclick="deletePosition('${p.id}')" title="Supprimer" aria-label="Supprimer ${_esc(p.symbol)}">✕</button></div></td>
+      <td><div class="position-row-actions"><button class="del-btn row-action" onclick="openEditPosition('${p.id}')" aria-label="Gérer ${_esc(p.symbol)}">Gérer</button></div></td>
     </tr>`;
     const card = `<article class="position-mobile-card" id="mobile-position-${p.id}">
       <button type="button" class="position-mobile-summary" aria-expanded="false" aria-controls="mobile-position-details-${p.id}" onclick="toggleMobilePositionCard('${p.id}')">
@@ -1788,9 +1780,7 @@ function renderPositions() {
         <div><div class="position-mobile-detail-label">Cours</div><div class="position-mobile-detail-value">${fmtPrice(p.current)}</div></div>
         ${syncBadge(p) ? `<div class="position-mobile-sync">${syncBadge(p)}</div>` : ''}
         <div class="position-mobile-actions">
-          <button type="button" class="btn" onclick="openEditPosition('${p.id}')">Acheter / corriger</button>
-          <button type="button" class="btn" onclick="openSellPosition('${p.id}')">Vendre</button>
-          <button type="button" class="btn btn-sell" onclick="deletePosition('${p.id}')">Supprimer</button>
+          <button type="button" class="btn" onclick="openEditPosition('${p.id}')">Gérer</button>
         </div>
       </div>
     </article>`;
@@ -3978,6 +3968,8 @@ function openEditPosition(id) {
   document.getElementById('edit-buy-qty').value = '';
   document.getElementById('edit-buy-price').value = '';
   document.getElementById('edit-buy-fees').value = '';
+  document.getElementById('edit-sell-qty').value = '';
+  document.getElementById('edit-sell-price').value = p.current > 0 ? Number(p.current.toFixed(p.current < 1 ? 8 : 2)) : '';
   // Mode « J'ai acheté » par défaut ; impossible si le PRU actuel est inconnu.
   setEditMode(p.price > 0 ? 'buy' : 'total');
   showDialog(document.getElementById('editPositionModal'), editMode === 'buy' ? '#edit-buy-qty' : '#edit-pos-qty');
@@ -3991,10 +3983,11 @@ function setEditMode(mode) {
   const p = positions.find(p => p.id === editingPositionId);
   if (mode === 'buy' && p && !(p.price > 0)) mode = 'total';
   editMode = mode;
-  const buy = mode === 'buy';
-  document.getElementById('editPaneBuy').classList.toggle('hidden', !buy);
-  document.getElementById('editPaneTotal').classList.toggle('hidden', buy);
-  for (const [id, active] of [['editModeBuy', buy], ['editModeTotal', !buy]]) {
+  document.getElementById('editPaneBuy').classList.toggle('hidden', mode !== 'buy');
+  document.getElementById('editPaneSell').classList.toggle('hidden', mode !== 'sell');
+  document.getElementById('editPaneTotal').classList.toggle('hidden', mode !== 'total');
+  document.getElementById('editPositionSaveBtn').textContent = mode === 'sell' ? 'Valider la vente' : 'Enregistrer';
+  for (const [id, active] of [['editModeBuy', mode === 'buy'], ['editModeSell', mode === 'sell'], ['editModeTotal', mode === 'total']]) {
     const el = document.getElementById(id);
     el.classList.toggle('active', active);
     el.setAttribute('aria-selected', String(active));
@@ -4007,6 +4000,15 @@ function setEditMode(mode) {
 function computeEditTarget() {
   const p = positions.find(p => p.id === editingPositionId);
   if (!p) return null;
+  if (editMode === 'sell') {
+    const sold = parseFloat(document.getElementById('edit-sell-qty').value);
+    const sellPrice = parseFloat(document.getElementById('edit-sell-price').value);
+    if (!Number.isFinite(sold)) return null;
+    if (!(sold > 0)) return { error: 'Quantité invalide' };
+    if (sold > p.qty) return { error: `Vente supérieure à la quantité détenue (${fmtQty(p.qty)})` };
+    if (!(sellPrice > 0)) return { error: 'Prix de vente invalide' };
+    return { sold, sellPrice };
+  }
   if (editMode === 'buy') {
     const bought = parseFloat(document.getElementById('edit-buy-qty').value);
     const buyPrice = parseFloat(document.getElementById('edit-buy-price').value);
@@ -4029,6 +4031,13 @@ function updateEditPreview() {
   const t = computeEditTarget();
   if (!t) { el.innerHTML = ''; return; }
   if (t.error) { el.innerHTML = `<span style="color:var(--loss)">${_esc(t.error)}</span>`; return; }
+  if (editMode === 'sell') {
+    const left = Math.max(0, p.qty - t.sold);
+    el.innerHTML = `
+      <div class="edit-preview-row"><span>Montant de la vente</span><strong>${fmtEur(t.sold * t.sellPrice)}</strong></div>
+      <div class="edit-preview-row"><span>Quantité restante</span><strong>${left < 0.000001 ? '0 — la ligne sera retirée' : fmtQty(left)}</strong></div>`;
+    return;
+  }
   const dQty = t.qty - p.qty;
   const dQtyTxt = dQty === 0 ? '' : ` (${dQty > 0 ? '+' : ''}${fmtQty(dQty)})`;
   const pruTxt = t.price > 0 ? fmtPrice(t.price) : 'inconnu';
@@ -4046,6 +4055,41 @@ function updateEditPreview() {
     ${inv}`;
 }
 
+function sellAllEdited() {
+  const p = positions.find(p => p.id === editingPositionId);
+  if (!p) return;
+  document.getElementById('edit-sell-qty').value = p.qty;
+  updateEditPreview();
+}
+
+async function deleteEditedPosition() {
+  if (!editingPositionId) return;
+  if (await deletePosition(editingPositionId)) closeEditPosition();
+}
+
+async function confirmEditedSale(p) {
+  const t = computeEditTarget();
+  if (!t || t.error) return showToast(t?.error || 'Renseignez la quantité vendue', 'error');
+  const btn = document.getElementById('editPositionSaveBtn');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    await recordSale(p, t.sold, t.sellPrice);
+  } catch(e) {
+    console.error('[Moobank] confirmEditedSale error:', e);
+    showToast(e.name === 'MoobankRollbackError'
+      ? 'Synchronisation incertaine : rechargez la page avant toute autre action.'
+      : 'Erreur de sauvegarde de la vente.', 'error');
+    return;
+  } finally {
+    btn.disabled = false;
+  }
+  closeEditPosition();
+  afterPortfolioChange();
+  renderTransactions();
+  showToast('✅ Vente enregistrée', 'success');
+}
+
 function closeEditPosition() {
   editingPositionId = null;
   hideDialog(document.getElementById('editPositionModal'));
@@ -4054,6 +4098,7 @@ function closeEditPosition() {
 async function confirmEditPosition() {
   const p = positions.find(p => p.id === editingPositionId);
   if (!p) return;
+  if (editMode === 'sell') return confirmEditedSale(p);
   const t = computeEditTarget();
   if (!t) return showToast(editMode === 'buy' ? 'Renseignez les titres achetés et le prix d’achat' : 'Quantité invalide', 'error');
   if (t.error) return showToast(t.error, 'error');
@@ -4174,6 +4219,6 @@ window.App.authRecoveryVersion = '2026-08-28.1';
 for (const k of ['openMobileActions', 'closeMobileActions', 'runMobileAction']) {
   window.App[k] = window[k];
 }
-for (const k of ['addAccount', 'cancelAddPrel', 'closeEditPosition', 'closeGoalModal', 'closeModal', 'confirmAddPrel', 'confirmEditPosition', 'confirmEditPrel', 'confirmPosition', 'deleteAccount', 'deleteGoal', 'deletePosition', 'deletePrel', 'editGoal', 'editAccount', 'deleteEditedAccount', 'filterPositionsByAccount', 'openSellPosition', 'sellAll', 'setMobileSort', 'editPrel', 'exportDataBackup', 'openAddGoal', 'openAddPrel', 'openEditPosition', 'openModal', 'refreshAllPrices', 'renderPrelevements', 'retryCachedDataSync', 'saveGoal', 'selectGoalEmoji', 'selectTickerByIndex', 'setAllocationMode', 'setEditMode', 'updateEditPreview', 'setChartPeriod', 'setPosSide', 'setTrajectoryYears', 'signOut', 'simNormalizeContribution', 'simNormalizeRate', 'simResetContributions', 'simResetRates', 'simSetContribution', 'simSetRate', 'sortPositions', 'switchPosTab', 'switchTab', 'toggleAll', 'toggleMobilePositionCard', 'toggleType']) {
+for (const k of ['addAccount', 'cancelAddPrel', 'closeEditPosition', 'closeGoalModal', 'closeModal', 'confirmAddPrel', 'confirmEditPosition', 'confirmEditPrel', 'confirmPosition', 'deleteAccount', 'deleteGoal', 'deletePosition', 'deletePrel', 'editGoal', 'editAccount', 'deleteEditedAccount', 'filterPositionsByAccount', 'sellAllEdited', 'deleteEditedPosition', 'sellAll', 'setMobileSort', 'editPrel', 'exportDataBackup', 'openAddGoal', 'openAddPrel', 'openEditPosition', 'openModal', 'refreshAllPrices', 'renderPrelevements', 'retryCachedDataSync', 'saveGoal', 'selectGoalEmoji', 'selectTickerByIndex', 'setAllocationMode', 'setEditMode', 'updateEditPreview', 'setChartPeriod', 'setPosSide', 'setTrajectoryYears', 'signOut', 'simNormalizeContribution', 'simNormalizeRate', 'simResetContributions', 'simResetRates', 'simSetContribution', 'simSetRate', 'sortPositions', 'switchPosTab', 'switchTab', 'toggleAll', 'toggleMobilePositionCard', 'toggleType']) {
   if (typeof window[k] === 'function') window.App[k] = window[k];
 }

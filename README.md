@@ -107,7 +107,7 @@ Le taux **USD/EUR** reste présent car il est utile à la compréhension des pos
 
 ## Version en cours
 
-**2.7.0 — décembre 2026** (détail dans `CHANGELOG_MODIFS.md`)
+**2.7.1 — décembre 2026** (détail dans `CHANGELOG_MODIFS.md`)
 
 Cette version resserre l’expérience mobile et ajoute un filet de sécurité lorsque Supabase ou Yahoo Finance répond momentanément mal :
 

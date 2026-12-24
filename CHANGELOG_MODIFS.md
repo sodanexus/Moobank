@@ -1,3 +1,10 @@
+# Version 2.7.1 — un seul bouton par position
+
+- « Gérer » ouvre Acheter, Vendre ou Totaux ; la suppression est dans la même fenêtre.
+- Remplace les boutons séparés de la 2.7.0 (crayon, Vendre, ✕).
+
+---
+
 # Version 2.7.0 — ergonomie et correctifs
 
 ## Ergonomie
