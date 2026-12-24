@@ -308,11 +308,155 @@ function closeMobileActions() {
 
 function runMobileAction(action) {
   if (!document.getElementById('mobileActionsModal')?.classList.contains('open')) return;
-  if (!['position', 'account', 'export', 'signout'].includes(action)) return;
+  if (!['position', 'account', 'recap', 'export', 'signout'].includes(action)) return;
   closeMobileActions();
   if (action === 'position' || action === 'account') openModal(action);
+  else if (action === 'recap') exportAiRecap();
   else if (action === 'export') exportDataBackup();
   else if (action === 'signout') signOut();
+}
+
+// ─── RÉCAP TEXTE POUR UNE IA ─────────────────────────────────────────────────
+// Fichier lisible, sans email ni identifiants. Couvre tout le patrimoine,
+// indépendamment des filtres affichés. N'écrit rien en base.
+function buildAiRecap(now = new Date()) {
+  simEnsureContributionPlan();
+  // Espaces insécables remplacées pour un texte brut propre.
+  const clean = text => String(text).replace(/[\u00a0\u202f]/g, ' ');
+  const oneLine = text => String(text ?? '').replace(/\s+/g, ' ').trim();
+  const eur = n => clean(fmtEur(n));
+  const unitPrice = n => clean(fmtPrice(n));
+  const signed = n => (n > 0 ? '+' : '') + eur(n);
+  const pct = n => clean(fmt(n, 1)) + ' %';
+  const qty = n => clean(new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 8 }).format(n));
+  const day = value => {
+    const date = new Date(value);
+    return value && Number.isFinite(date.getTime())
+      ? date.toLocaleDateString('fr-FR', { timeZone: 'Europe/Paris' })
+      : 'date inconnue';
+  };
+  const total = computeTotalPatrimoine();
+  const share = value => total > 0 ? pct(value / total * 100) : '—';
+  const performance = (value, cost) => cost > 0
+    ? `${signed(value - cost)} (${value >= cost ? '+' : ''}${pct((value - cost) / cost * 100)})`
+    : 'inconnue';
+  const valueOf = p => (Number(p.current) || 0) * (Number(p.qty) || 0);
+  const costOf = p => (Number(p.price) || 0) * (Number(p.qty) || 0);
+
+  const lines = [];
+  const add = (...rows) => lines.push(...rows);
+  const section = title => add('', `=== ${title} ===`);
+
+  add(`RÉCAP DE MON PATRIMOINE — ${day(now)}`,
+    '',
+    'Contexte : export de mon application de suivi. Montants en euros.',
+    'Donne-moi ton avis : répartition, diversification, concentration, points à améliorer.',
+    'Pose-moi d’abord les questions utiles (âge, revenus, dépenses, projets, horizon, tolérance au risque).',
+    'Limites : les soldes des livrets, de l’immobilier et « Autre » sont saisis à la main ; les cours peuvent dater.');
+  if (_usingCachedData) add('Attention : données issues de la copie locale, peut-être pas à jour.');
+
+  const known = positions.filter(p => p.price > 0);
+  const cost = known.reduce((sum, p) => sum + costOf(p), 0);
+  section('VUE GLOBALE');
+  add(`Patrimoine total : ${eur(total)}`,
+    `Capital investi (lignes avec PRU connu) : ${cost > 0 ? eur(cost) : 'inconnu'}`,
+    `Plus-value latente : ${performance(known.reduce((sum, p) => sum + valueOf(p), 0), cost)}`);
+
+  section('RÉPARTITION PAR POCHE');
+  const buckets = simGetPortfolioBuckets().sort((a, b) => b.value - a.value);
+  if (!buckets.length) add('Aucun compte.');
+  buckets.forEach(b => add(`- ${b.label} : ${eur(b.value)} (${share(b.value)})`));
+
+  section('COMPTES ET LIGNES');
+  if (!accounts.length) add('Aucun compte.');
+  [...accounts].sort((a, b) => accountValue(b) - accountValue(a)).forEach(account => {
+    const value = accountValue(account);
+    add('', `${oneLine(account.name)} [${simTypeLabel(account.type)}] : ${eur(value)} (${share(value)} du total)`);
+    if (FIXED_ACCOUNT_TYPES.has(account.type)) { add('  Solde saisi manuellement.'); return; }
+    const owned = positions.filter(p => p.accountId === account.id).sort((a, b) => valueOf(b) - valueOf(a));
+    if (!owned.length) add('  Aucune ligne.');
+    owned.forEach(p => add(
+      `  - ${oneLine(p.name) || p.symbol} (${p.symbol})`,
+      `    Quantité ${qty(p.qty)} | PRU ${p.price > 0 ? unitPrice(p.price) : 'inconnu'} | Cours ${unitPrice(p.current)} (${day(p.lastUpdated)})`,
+      `    Valeur ${eur(valueOf(p))} | ${share(valueOf(p))} du total | Plus-value ${performance(valueOf(p), costOf(p))}`
+    ));
+  });
+
+  section('PLUS GROSSES LIGNES (tous comptes confondus)');
+  const bySymbol = new Map();
+  positions.forEach(p => {
+    const item = bySymbol.get(p.symbol) || { name: oneLine(p.name) || p.symbol, value: 0 };
+    item.value += valueOf(p);
+    bySymbol.set(p.symbol, item);
+  });
+  const top = [...bySymbol.entries()].sort((a, b) => b[1].value - a[1].value).slice(0, 10);
+  if (!top.length) add('Aucune ligne.');
+  top.forEach(([symbol, item], i) => add(`${i + 1}. ${item.name} (${symbol}) : ${eur(item.value)} (${share(item.value)})`));
+
+  section('VERSEMENTS MENSUELS PRÉVUS (plan enregistré sur cet appareil)');
+  let planned = 0;
+  accounts.forEach(account => {
+    const amount = simContributionAmount(account.id);
+    if (!amount) return;
+    planned += amount;
+    add(`- ${oneLine(account.name)} [${simTypeLabel(account.type)}] : ${eur(amount)} / mois`);
+  });
+  add(planned ? `Total : ${eur(planned)} / mois` : 'Aucun versement renseigné.');
+
+  section('PRÉLÈVEMENTS RÉCURRENTS');
+  let monthly = 0;
+  prelevements.forEach(p => {
+    const split = p.split > 1 ? p.split : 1;
+    const mine = (p.amount / split) * (PREL_FREQ_MONTHLY[p.freq] || 1);
+    monthly += mine;
+    add(`- ${oneLine(p.name)} [${PREL_CAT_LABELS[p.cat] || p.cat}] : ${eur(p.amount)}, ${p.freq}`
+      + (split > 1 ? `, partagé à ${split}` : '') + ` → ma part ${eur(mine)} / mois`);
+  });
+  add(prelevements.length ? `Total : ${eur(monthly)} / mois, soit ${eur(monthly * 12)} / an` : 'Aucun.');
+
+  section('OBJECTIFS');
+  if (!goals.length) add('Aucun.');
+  goals.forEach(g => add(`- ${oneLine(g.name)} : ${eur(g.current)} sur ${eur(g.target)}`
+    + (g.target > 0 ? ` (${pct(g.current / g.target * 100)})` : '')));
+
+  section('ÉVOLUTION DU PATRIMOINE (dernier relevé de chaque mois)');
+  add('La hausse inclut mes versements : ce n’est pas un rendement.');
+  const months = new Map();
+  [...patrimoineHistory].sort((a, b) => a.date.localeCompare(b.date))
+    .forEach(point => months.set(point.date.slice(0, 7), point));
+  if (!months.size) add('Aucun historique.');
+  months.forEach(point => add(`- ${point.date} : ${eur(Number(point.value))}`));
+
+  section('MOUVEMENTS ENREGISTRÉS');
+  if (!transactions.length) add('Aucun.');
+  const labels = { buy: 'Achat', sell: 'Vente', edit: 'Modification' };
+  [...transactions].sort((a, b) => b.ts - a.ts).forEach(tx => {
+    // Pour une modification, qty et price sont les nouveaux totaux de la ligne.
+    const detail = tx.type === 'edit'
+      ? `nouvelle quantité ${qty(tx.qty)}, nouveau PRU ${unitPrice(tx.price)}`
+      : `${qty(tx.qty)} × ${unitPrice(tx.price)}`;
+    add(`- ${day(tx.ts)} | ${labels[tx.type] || tx.type} | ${tx.symbol} | ${oneLine(tx.accountName)} | ${detail}`);
+  });
+
+  return lines.join('\n') + '\n';
+}
+
+function downloadTextFile(content, filename, type) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function exportAiRecap() {
+  // Le BOM évite des accents illisibles dans certains éditeurs.
+  downloadTextFile('\ufeff' + buildAiRecap(), `moobank-recap-${parisDateKey()}.txt`, 'text/plain;charset=utf-8');
+  showToast('✅ Récap texte téléchargé', 'success');
 }
 
 function exportDataBackup() {
@@ -329,15 +473,7 @@ function exportDataBackup() {
     goals,
     trajectoryPlan: { ...simContributionPlan }
   };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `moobank-backup-${parisDateKey()}.json`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  downloadTextFile(JSON.stringify(payload, null, 2), `moobank-backup-${parisDateKey()}.json`, 'application/json');
   showToast('✅ Sauvegarde JSON téléchargée', 'success');
 }
 
