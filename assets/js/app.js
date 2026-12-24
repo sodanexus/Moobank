@@ -87,7 +87,9 @@ let currentTabName = 'overview';
 let tabTransitionToken = 0;
 
 function switchTab(name, btn) {
-  if (!TAB_ORDER.includes(name) || name === currentTabName) return;
+  if (!TAB_ORDER.includes(name)) return;
+  // Retoucher l'onglet actif ramène en haut, comme dans une app native.
+  if (name === currentTabName) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   const transitionToken = ++tabTransitionToken;
   const current = document.querySelector('.tab-panel.active');
 
@@ -119,6 +121,8 @@ function switchTab(name, btn) {
       btn.setAttribute('aria-selected', 'true');
     }
     currentTabName = name;
+    try { sessionStorage.setItem('moobank:tab', name); } catch (_) {}
+    window.scrollTo(0, 0);
     if (name === 'overview') renderDailyMovers();
     if (name === 'details') { renderAccounts(); renderPositions(); renderPrelevements(); }
     if (name === 'simulator') {
@@ -139,7 +143,7 @@ const TIMING_BANNER_AUTO     = 8000; // durée affichage banner erreur
 const TIMING_RESIZE_DEBOUNCE = 80;   // debounce resize
 const TIMING_SIM_DEBOUNCE    = 80;   // debounce simulateur
 const TIMING_TICKER_SEARCH   = 300;  // debounce recherche ticker
-const TIMING_TICKER_TIMEOUT  = 3000; // timeout abort recherche ticker
+const TIMING_TICKER_TIMEOUT  = 8000; // timeout abort recherche ticker
 const TIMING_LIVRET_FOCUS    = 50;   // délai focus input livret
 const TIMING_HISTORY_CLOSE   = 1800; // délai auto-fermeture modale historique après import
 const TIMING_TAB_TRANSITION  = 160;  // durée animation sortie d'onglet avant affichage suivant
@@ -918,7 +922,7 @@ async function searchTickers(query, seq) {
     });
 
     return results;
-  } catch(e) { console.error('searchTickers ERROR:', e.message, e.stack); return null; }
+  } catch(e) { console.error('searchTickers ERROR:', e.message); throw e; }
 }
 
 // ─── MOUVEMENTS DU JOUR ─────────────────────────────────────────────────────
@@ -930,12 +934,14 @@ function renderDailyMovers() {
   const element = document.getElementById('marketNewsContent');
   if (!element) return;
 
-  // Une même valeur peut être détenue sur plusieurs comptes : on ne la
-  // compte qu'une fois dans le classement.
+  // Une même valeur peut être détenue sur plusieurs comptes : une seule ligne,
+  // avec l'effet cumulé sur le portefeuille (variation unitaire × quantité).
   const bySymbol = new Map();
   positions.forEach(p => {
     if (!Number.isFinite(p.changePercent) || !p.changePercent) return;
-    if (!bySymbol.has(p.symbol)) bySymbol.set(p.symbol, p);
+    const entry = bySymbol.get(p.symbol) || { ...p, impact: null };
+    if (Number.isFinite(p.change)) entry.impact = (entry.impact || 0) + p.change * p.qty;
+    bySymbol.set(p.symbol, entry);
   });
 
   const ranked = [...bySymbol.values()]
@@ -950,14 +956,14 @@ function renderDailyMovers() {
   element.innerHTML = `<div class="market-news-list">${ranked.map(p => {
     const up = p.changePercent >= 0;
     const color = up ? 'var(--gain)' : 'var(--loss)';
-    const pct = `${up ? '+' : ''}${_fmtPct.format(p.changePercent)}%`;
-    const changeAbs = Number.isFinite(p.change) ? `${up ? '+' : ''}${fmtEur(p.change)}` : '';
+    const pct = `${up ? '+' : ''}${_fmtPct.format(p.changePercent)} %`;
+    const impact = p.impact === null ? '' : `${p.impact >= 0 ? '+' : ''}${fmtEur(p.impact)} pour vous`;
     return `<div class="market-news-item">
       <span class="market-news-copy">
         <span class="market-news-title">${_esc(p.symbol)}${p.name ? ` · ${_esc(p.name)}` : ''}</span>
-        <span class="market-news-meta">${Number.isFinite(p.current) ? fmtEur(p.current) : ''}${changeAbs ? ` · ${_esc(changeAbs)}` : ''}</span>
+        <span class="market-news-meta">Cours ${fmtPrice(p.current)}</span>
       </span>
-      <span class="market-news-arrow" style="color:${color};font-weight:600;font-family:'DM Mono',monospace">${pct}</span>
+      <span class="market-news-arrow" style="color:${color};font-weight:600;font-family:'DM Mono',monospace;text-align:right">${pct}<small style="display:block;font-weight:400">${impact}</small></span>
     </div>`;
   }).join('')}</div>`;
 }
@@ -969,6 +975,9 @@ function onTickerInput(val) {
   document.getElementById('selectedTickerBox').classList.add('hidden');
   document.getElementById('addPosBtn').disabled = true;
   suggestionsIndex = -1;
+  // Périme toute recherche en cours, y compris quand le champ est vidé.
+  const seq = ++tickerSearchSeq;
+  _tickerSuggestions = [];
 
   if (val.length < 2) {
     hideSuggestions();
@@ -976,12 +985,9 @@ function onTickerInput(val) {
   }
   showSearchStatus('Recherche en cours…');
 
-  // Empêche les réponses "en retard" d'écraser les résultats plus récents
-  const seq = ++tickerSearchSeq;
-
   searchTimeout = setTimeout(async () => { // délai = TIMING_TICKER_SEARCH
     try {
-      // Timeout agressif de 3s pour éviter que l'UI se fige si les proxies traînent
+      // Laisse le temps aux proxies de secours de répondre.
       const raceResult = await Promise.race([
         searchTickers(val, seq),
         new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), TIMING_TICKER_TIMEOUT))
@@ -1039,8 +1045,8 @@ function onTickerKeydown(e) {
   const items = el.querySelectorAll('.ticker-suggestion');
   if (e.key === 'ArrowDown') { suggestionsIndex = Math.min(suggestionsIndex+1, items.length-1); highlightSuggestion(items); e.preventDefault(); }
   else if (e.key === 'ArrowUp') { suggestionsIndex = Math.max(suggestionsIndex-1, 0); highlightSuggestion(items); e.preventDefault(); }
-  else if (e.key === 'Enter' && suggestionsIndex >= 0) { selectTickerByIndex(suggestionsIndex); e.preventDefault(); }
-  else if (e.key === 'Escape') { hideSuggestions(); }
+  else if (e.key === 'Enter' && !el.classList.contains('hidden')) { selectTickerByIndex(Math.max(0, suggestionsIndex)); e.preventDefault(); }
+  else if (e.key === 'Escape' && !el.classList.contains('hidden')) { hideSuggestions(); e.preventDefault(); e.stopPropagation(); }
 }
 
 function highlightSuggestion(items) {
@@ -1068,6 +1074,10 @@ function selectTicker(r) {
   document.getElementById('pos-qty').oninput = checkAddPosReady;
   document.getElementById('pos-price').oninput = checkAddPosReady;
 }
+
+document.addEventListener('click', e => {
+  if (!e.target.closest?.('.ticker-search-wrap')) hideSuggestions();
+});
 
 // ─── MODALS ───────────────────────────────────────────────────────────────────
 let posSide = 'buy'; // 'buy' | 'sell'
@@ -1102,6 +1112,24 @@ function setPosSide(side) {
   checkAddPosReady();
 }
 
+function sellAll() {
+  const existing = getExistingPos();
+  if (!existing) return;
+  document.getElementById('pos-qty').value = existing.qty;
+  checkAddPosReady();
+}
+
+// Vente depuis une ligne : titre et compte déjà remplis, aucune recherche.
+function openSellPosition(id) {
+  const p = positions.find(p => p.id === id);
+  if (!p) return;
+  openModal('position');
+  document.getElementById('pos-account').value = p.accountId;
+  setPosSide('sell');
+  selectTicker({ symbol: p.symbol, name: p.name || p.symbol, exchange: p.exchange, currency: p.currency, priceEur: p.current });
+  setTimeout(() => document.getElementById('pos-qty').focus(), TIMING_LIVRET_FOCUS);
+}
+
 function onPosAccountChange() {
   checkExistingPos();
   checkAddPosReady();
@@ -1119,6 +1147,9 @@ function checkExistingPos() {
   const textEl = document.getElementById('existingPosText');
   const hintEl = document.getElementById('pos-qty-hint');
   const existing = getExistingPos();
+  // L'aide « Max » ne concerne que la vente : on repart d'un état propre.
+  hintEl.classList.add('hidden');
+  document.getElementById('pos-qty').removeAttribute('max');
 
   if (existing) {
     if (posSide === 'buy') {
@@ -1127,22 +1158,19 @@ function checkExistingPos() {
         : `<span style="color:#5ba4ff">↑ Position existante</span> — ${existing.qty} titre${existing.qty>1?'s':''}, PRU précédent inconnu. Le PRU restera inconnu après l’achat.`;
     } else {
       textEl.innerHTML = `<span style="color:#5ba4ff">Position actuelle</span> — ${existing.qty} titre${existing.qty>1?'s':''} à PRU ${fmtPrice(existing.price)} · Valeur ${fmtEur(existing.qty * existing.current)}`;
-      hintEl.textContent = `Max : ${existing.qty} titre${existing.qty>1?'s':''}`;
+      hintEl.innerHTML = `Max : ${existing.qty} titre${existing.qty>1?'s':''} · <button type="button" class="link-btn" onclick="sellAll()">Tout vendre</button>`;
       hintEl.classList.remove('hidden');
       const qtyInput = document.getElementById('pos-qty');
       qtyInput.max = existing.qty;
       const priceInput = document.getElementById('pos-price');
       if (!priceInput.value || priceInput.dataset.autofilled === 'true') {
-        priceInput.value = existing.current > 0 ? existing.current : '';
+        priceInput.value = existing.current > 0 ? Number(existing.current.toFixed(existing.current < 1 ? 8 : 2)) : '';
         priceInput.dataset.autofilled = 'true';
       }
     }
     infoEl.classList.remove('hidden');
   } else {
     infoEl.classList.add('hidden');
-    hintEl.classList.add('hidden');
-    const qtyInput = document.getElementById('pos-qty');
-    qtyInput.removeAttribute('max');
     const priceInput = document.getElementById('pos-price');
     if (posSide === 'sell' && priceInput.dataset.autofilled === 'true') {
       priceInput.value = '';
@@ -1230,6 +1258,8 @@ function hideDialog(element) {
 }
 
 function openModal(type) {
+  if (!currentUser) return;
+  if (type === 'account') prepareAccountModal(null);
   if (type === 'position') {
     const marketAccounts = accounts.filter(a => !FIXED_ACCOUNT_TYPES.has(a.type));
     if (marketAccounts.length === 0) {
@@ -1255,46 +1285,86 @@ function openModal(type) {
     document.getElementById('existingPosInfo').classList.add('hidden');
     document.getElementById('pos-qty-hint').classList.add('hidden');
     hideSuggestions();
+    tickerSearchSeq++;
+    _tickerSuggestions = [];
   }
   const focusSelector = type === 'account' ? '#acc-name' : '#pos-ticker-input';
   showDialog(document.getElementById(type + 'Modal'), focusSelector);
 }
 function closeModal(type) { hideDialog(document.getElementById(type + 'Modal')); }
 
-// ─── ADD ACCOUNT ──────────────────────────────────────────────────────────────
+// ─── COMPTES ──────────────────────────────────────────────────────────────────
+let editingAccountId = null;
+
 function onAccTypeChange(val) {
   document.getElementById('acc-solde-row').classList.toggle('hidden', !FIXED_ACCOUNT_TYPES.has(val));
 }
 
+function prepareAccountModal(account) {
+  editingAccountId = account?.id || null;
+  document.getElementById('accountModalTitle').textContent = account ? 'Modifier le compte' : 'Nouveau compte';
+  document.getElementById('createAccountBtn').textContent = account ? 'Enregistrer' : 'Créer le compte';
+  document.getElementById('acc-name').value = account?.name || '';
+  const type = document.getElementById('acc-type');
+  type.value = account?.type || 'PEA';
+  // « Livret » est un ancien type absent de la liste : la valeur reste inchangée.
+  type.disabled = Boolean(account);
+  document.getElementById('acc-solde').value = account && account.solde !== null ? account.solde : '';
+  onAccTypeChange(account?.type || type.value);
+  document.getElementById('deleteAccountBtn').classList.toggle('hidden', !account);
+}
+
+function editAccount(id) {
+  const account = accounts.find(a => a.id === id);
+  if (!account) return;
+  prepareAccountModal(account);
+  showDialog(document.getElementById('accountModal'), FIXED_ACCOUNT_TYPES.has(account.type) ? '#acc-solde' : '#acc-name');
+}
+
+async function deleteEditedAccount() {
+  if (!editingAccountId) return;
+  if (await deleteAccount(editingAccountId)) closeModal('account');
+}
+
 async function addAccount() {
-  const name = document.getElementById('acc-name').value.trim();
-  const type = document.getElementById('acc-type').value;
-  if (!name) return alert('Veuillez saisir un nom');
-  const solde = FIXED_ACCOUNT_TYPES.has(type) ? (parseFloat(document.getElementById('acc-solde').value) || 0) : null;
-  if (solde !== null && solde < 0) return alert('Le solde ne peut pas être négatif');
   const btn = document.getElementById('createAccountBtn');
+  if (btn.disabled) return;
+  const existing = editingAccountId ? accounts.find(a => a.id === editingAccountId) : null;
+  if (editingAccountId && !existing) { closeModal('account'); return; }
+  const name = document.getElementById('acc-name').value.trim();
+  const type = existing ? existing.type : document.getElementById('acc-type').value;
+  if (!name) return showToast('Saisissez un nom pour ce compte.', 'error');
+  let solde = null;
+  if (FIXED_ACCOUNT_TYPES.has(type)) {
+    const raw = document.getElementById('acc-solde').value;
+    // À la création un solde vide vaut 0 ; en modification il serait destructeur.
+    if (existing && raw === '') return showToast('Saisissez un solde (0 si le compte est vide).', 'error');
+    solde = parseFloat(raw) || 0;
+    if (solde < 0) return showToast('Le solde ne peut pas être négatif.', 'error');
+  }
   btn.disabled = true;
-  const _newAcc = { id: crypto.randomUUID(), name, type, solde };
-  accounts.push(_newAcc);
-  const _typeAdded = filteredTypes && !filteredTypes.includes(type);
-  if (_typeAdded) filteredTypes.push(type);
+  const target = existing ? { ...existing, name, solde } : { id: crypto.randomUUID(), name, type, solde };
+  const _typeAdded = !existing && filteredTypes && !filteredTypes.includes(type);
   try {
-    await saveAccount(_newAcc);
+    await saveAccount(target);
   } catch(e) {
     console.error('[Moobank] addAccount error:', e);
-    accounts = accounts.filter(a => a.id !== _newAcc.id);
-    if (_typeAdded) filteredTypes = filteredTypes.filter(t => t !== type);
     showToast('Erreur : impossible de sauvegarder le compte.', 'error');
     btn.disabled = false;
     return;
   }
+  if (existing) Object.assign(existing, target);
+  else accounts.push(target);
+  if (_typeAdded) filteredTypes.push(type);
   btn.disabled = false;
   closeModal('account');
-  document.getElementById('acc-name').value = '';
-  document.getElementById('acc-solde').value = '';
-  document.getElementById('acc-solde-row').classList.add('hidden');
-  document.getElementById('acc-type').value = 'PEA';
+  afterPortfolioChange();
+}
+
+// Un seul point de rafraîchissement : cartes, totaux, listes et point du jour.
+function afterPortfolioChange() {
   renderAll();
+  if (!_usingCachedData) snapshotPatrimoine();
 }
 
 // ─── CONFIRM POSITION (achat / vente) ─────────────────────────────────────────
@@ -1302,9 +1372,9 @@ async function confirmPosition() {
   if (!selectedTicker) return;
   const accountId = document.getElementById('pos-account').value;
   const qty = parseFloat(document.getElementById('pos-qty').value);
-  if (!qty || qty <= 0) return alert('Quantité invalide');
+  if (!qty || qty <= 0) return showToast('Quantité invalide', 'error');
   const acc = accounts.find(a => a.id === accountId);
-  if (!acc) return alert('Veuillez choisir un compte');
+  if (!acc) return showToast('Veuillez choisir un compte', 'error');
   const accName = acc ? acc.name : '—';
   const btn = document.getElementById('addPosBtn');
   btn.disabled = true;
@@ -1356,7 +1426,6 @@ async function confirmPosition() {
         });
       }
       transactions.unshift(tx);
-      if (transactions.length > 500) transactions.length = 500;
       successMessage = existing && previous.price <= 0
         ? '✅ Achat enregistré · PRU global toujours inconnu'
         : '✅ Achat enregistré';
@@ -1387,7 +1456,6 @@ async function confirmPosition() {
         Object.assign(existing, target);
       }
       transactions.unshift(tx);
-      if (transactions.length > 500) transactions.length = 500;
       successMessage = '✅ Vente enregistrée';
     }
   } catch(e) {
@@ -1405,7 +1473,7 @@ async function confirmPosition() {
   }
 
   closeModal('position');
-  renderAll();
+  afterPortfolioChange();
   showToast(successMessage, 'success');
 }
 
@@ -1417,8 +1485,7 @@ async function deletePosition(id) {
   try { await deletePositionDB(id); } catch(e) { console.error('[Moobank] deletePosition error:', e); showToast('Erreur : suppression impossible.', 'error'); return; }
   delete positionHistory[id];
   positions = positions.filter(p => p.id !== id);
-  renderPositions(); renderAllocation(); renderSummary();
-  refreshProjectionIfActive();
+  afterPortfolioChange();
 }
 async function deleteAccount(id) {
   const a = accounts.find(a => a.id === id);
@@ -1427,7 +1494,7 @@ async function deleteAccount(id) {
   const msg = posCount > 0
     ? `Supprimer le compte "${a.name}" et ses ${posCount} position${posCount > 1 ? 's' : ''} ?`
     : `Supprimer le compte "${a.name}" ?`;
-  if (!confirm(msg)) return;
+  if (!confirm(msg)) return false;
   // Une seule suppression côté base : la clé étrangère ON DELETE CASCADE
   // supprime les positions de manière atomique. Si le schéma ne le permet pas,
   // la requête échoue sans suppression locale.
@@ -1437,48 +1504,15 @@ async function deleteAccount(id) {
   } catch(e) {
     console.error('[Moobank] deleteAccount error:', e);
     showToast('Erreur : suppression impossible.', 'error');
-    return;
+    return false;
   }
   // Mutation locale seulement après succès DB
   orphanPositions.forEach(p => { delete positionHistory[p.id]; });
   positions = positions.filter(p => p.accountId !== id);
   accounts = accounts.filter(a => a.id !== id);
-  renderPositions(); renderAccounts(); renderAllocation(); renderSummary(); renderFilterToggles();
-  refreshProjectionIfActive();
-}
-function editLivretSolde(id) {
-  const editDiv = document.getElementById('livret-edit-' + id);
-  const input = document.getElementById('livret-input-' + id);
-  editDiv.classList.remove('hidden');
-  setTimeout(() => { input.focus(); input.select(); }, TIMING_LIVRET_FOCUS);
-}
-function cancelLivretEdit(id) {
-  document.getElementById('livret-edit-' + id).classList.add('hidden');
-}
-async function confirmLivretSolde(id) {
-  const input = document.getElementById('livret-input-' + id);
-  const a = accounts.find(a => a.id === id);
-  if (a) {
-    const newSolde = parseFloat(input.value);
-    if (!Number.isFinite(newSolde)) { showToast('Saisissez un solde (0 si le compte est vide)', 'error'); return; }
-    if (newSolde < 0) { showToast('Le solde ne peut pas être négatif', 'error'); return; }
-    const prevSolde = a.solde;
-    a.solde = newSolde;
-    try {
-      await saveAccount(a);
-    } catch(e) {
-      console.error('[Moobank] confirmLivretSolde error:', e);
-      a.solde = prevSolde;
-      showToast('⚠️ Erreur sauvegarde', 'error');
-      return;
-    }
-    await snapshotPatrimoine(); // seulement si save OK
-    const el = document.getElementById('livret-total-' + id);
-    if (el) el.textContent = fmtEur(a.solde);
-    renderSummary(); renderAllocation();
-    refreshProjectionIfActive();
-  }
-  document.getElementById('livret-edit-' + id).classList.add('hidden');
+  if (posAccountFilter === id) posAccountFilter = null;
+  afterPortfolioChange();
+  return true;
 }
 
 // ─── REFRESH PRICES ───────────────────────────────────────────────────────────
@@ -1640,72 +1674,54 @@ function renderAccounts() {
   const grid = document.getElementById('accountsGrid');
   if (accounts.length===0) { grid.innerHTML=`<div class="empty-state" style="grid-column:1/-1">Aucun compte — <button type="button" class="empty-action" onclick="openModal('account')">ajouter un compte</button></div>`; return; }
   grid.innerHTML = accounts.map((a, idx) => {
-    const animStyle = `animation:popIn 0.4s cubic-bezier(0.34,1.4,0.64,1) ${idx * 0.06}s both;`;
-    if (FIXED_ACCOUNT_TYPES.has(a.type)) {
-      const solde = a.solde || 0;
-      return `<div class="account-card" style="${animStyle}">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start">
-          <div class="account-type">${_esc(a.name)}</div>
-          <button class="del-btn" onclick="deleteAccount('${a.id}')">✕</button>
-        </div>
+    const fixed = FIXED_ACCOUNT_TYPES.has(a.type);
+    const perf = fixed ? null : accountPerformance(a);
+    const selected = posAccountFilter === a.id;
+    const action = fixed ? `editAccount('${a.id}')` : `filterPositionsByAccount('${a.id}')`;
+    const hint = fixed ? 'Modifier le solde' : selected ? 'Afficher toutes les positions' : 'Voir ses positions';
+    const perfHtml = !perf ? '' : `<div class="account-perf" style="color:${perf.value >= 0 ? 'var(--gain)' : 'var(--loss)'}">${perf.value >= 0 ? '+' : ''}${fmtEur(perf.value)} (${perf.value >= 0 ? '+' : ''}${fmt(perf.pct)} %)</div>`;
+    return `<div class="account-card${selected ? ' selected' : ''}" style="animation:popIn 0.4s cubic-bezier(0.34,1.4,0.64,1) ${idx * 0.06}s both">
+      <button type="button" class="account-main" onclick="${action}" title="${hint}"${fixed ? '' : ` aria-pressed="${selected}"`}>
+        <span class="account-type">${_esc(a.name)}</span>
         <span class="tag ${tagClass(a.type)}">${_esc(accountTypeLabel(a.type))}</span>
-        <div style="margin-top:10px">
-          <div style="display:flex;align-items:center;gap:8px">
-            <div class="account-total" id="livret-total-${a.id}">${fmtEur(solde)}</div>
-            <button onclick="editLivretSolde('${a.id}')" title="Modifier le solde"
-              style="background:none;border:none;cursor:pointer;color:var(--muted);font-size:0.8rem;padding:2px 4px;border-radius:4px;transition:color 0.2s;line-height:1"
-              onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--muted)'">✏️</button>
-          </div>
-          <div id="livret-edit-${a.id}" class="hidden" style="margin-top:8px">
-            <div class="flex-gap6">
-              <input type="number" id="livret-input-${a.id}" value="${solde}" step="any" min="0"
-                style="width:120px;padding:5px 9px;font-size:0.82rem;background:var(--bg);border:1px solid var(--accent);border-radius:6px;color:var(--text);font-family:'DM Mono',monospace;outline:none"
-                onkeydown="if(event.key==='Enter')confirmLivretSolde('${a.id}');if(event.key==='Escape')cancelLivretEdit('${a.id}')">
-              <button onclick="confirmLivretSolde('${a.id}')"
-                style="background:var(--accent);border:none;cursor:pointer;color:#000;font-size:0.72rem;padding:5px 9px;border-radius:6px;font-family:'DM Mono',monospace;font-weight:500">✓</button>
-              <button onclick="cancelLivretEdit('${a.id}')"
-                style="background:none;border:1px solid var(--border);cursor:pointer;color:var(--muted);font-size:0.72rem;padding:5px 9px;border-radius:6px;font-family:'DM Mono',monospace">✕</button>
-            </div>
-          </div>
-        </div>
-      </div>`;
-    }
-    const myPos=positions.filter(p=>p.accountId===a.id);
-    const total=myPos.reduce((s,p)=>s+p.current*p.qty,0);
-    const myPosWithPRU=myPos.filter(p=>p.price>0);
-    const cost=myPosWithPRU.reduce((s,p)=>s+p.price*p.qty,0);
-    const posVal=myPosWithPRU.reduce((s,p)=>s+p.current*p.qty,0);
-    const pnl=posVal-cost; const pct=cost>0?(pnl/cost*100):0;
-    const pnlColor=pnl>=0?'var(--gain)':'var(--loss)';
-    return `<div class="account-card" style="${animStyle}">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start">
-        <div class="account-type">${_esc(a.name)}</div>
-        <button class="del-btn" onclick="deleteAccount('${a.id}')">✕</button>
-      </div>
-      <span class="tag ${tagClass(a.type)}">${_esc(accountTypeLabel(a.type))}</span>
-      <div style="margin-top:10px">
-        <div class="account-total">${fmtEur(total)}</div>
-        <div class="account-perf" style="color:${pnlColor}">${pnl>=0?'+':''}${fmtEur(pnl)} (${pnl>=0?'+':''}${fmt(pct)}%)</div>
-      </div>
+        <span class="account-total">${fmtEur(accountValue(a))}</span>
+        ${perfHtml}
+      </button>
+      <button type="button" class="del-btn account-edit" onclick="editAccount('${a.id}')" aria-label="Modifier ${_esc(a.name)}" title="Modifier">✏️</button>
     </div>`;
   }).join('');
+}
+
+let posAccountFilter = null;
+
+function filterPositionsByAccount(id) {
+  posAccountFilter = posAccountFilter === id ? null : id;
+  switchPosTab('pos');
+  renderAccounts();
+  renderPositions();
 }
 
 function renderPositions() {
   const tbody=document.getElementById('posTable');
   const mobileList = document.getElementById('posMobileList');
   const q = (document.getElementById('posSearch')?.value || '').toLowerCase().trim();
+  const scoped = getSortedPositions().filter(p => !posAccountFilter || p.accountId === posAccountFilter);
   const filtered = q
-    ? getSortedPositions().filter(p => p.symbol.toLowerCase().includes(q) || (p.name||'').toLowerCase().includes(q))
-    : getSortedPositions();
+    ? scoped.filter(p => p.symbol.toLowerCase().includes(q) || (p.name||'').toLowerCase().includes(q))
+    : scoped;
+  const chip = document.getElementById('posAccountChip');
+  if (chip) {
+    chip.classList.toggle('hidden', !posAccountFilter);
+    chip.textContent = posAccountFilter ? `${getAccountName(posAccountFilter)}  ✕` : '';
+  }
   if (positions.length===0) {
     const empty = `Aucune position — <button type="button" class="empty-action" onclick="openModal('position')">ajouter une position</button>`;
     tbody.innerHTML=`<tr><td colspan="11" class="empty-state">${empty}</td></tr>`;
     if (mobileList) mobileList.innerHTML = `<div class="empty-state">${empty}</div>`;
     return;
   }
-  if (filtered.length === 0 && q) {
-    const empty = `Aucune position pour « ${_esc(q)} »`;
+  if (filtered.length === 0) {
+    const empty = q ? `Aucune position pour « ${_esc(q)} »` : 'Aucune position sur ce compte';
     tbody.innerHTML=`<tr><td colspan="11" class="empty-state">${empty}</td></tr>`;
     if (mobileList) mobileList.innerHTML = `<div class="empty-state">${empty}</div>`;
     return;
@@ -1751,7 +1767,7 @@ function renderPositions() {
       <td class="pnl">${pnlDisplay}</td>
       <td>${pctDisplay}</td>
       <td>${sparklineSVG(hist,sparkColor)}</td>
-      <td><div class="position-row-actions"><button class="del-btn" style="background:rgba(0,229,160,0.08);color:var(--accent);border-color:rgba(0,229,160,0.2)" onclick="openEditPosition('${p.id}');event.stopPropagation()">✏️</button><button class="del-btn" onclick="deletePosition('${p.id}');event.stopPropagation()">✕</button></div></td>
+      <td><div class="position-row-actions"><button class="del-btn row-action" onclick="openEditPosition('${p.id}')" title="Ajouter un achat ou corriger">✏️</button><button class="del-btn row-action" onclick="openSellPosition('${p.id}')" title="Vendre">Vendre</button><button class="del-btn" onclick="deletePosition('${p.id}')" title="Supprimer" aria-label="Supprimer ${_esc(p.symbol)}">✕</button></div></td>
     </tr>`;
     const card = `<article class="position-mobile-card" id="mobile-position-${p.id}">
       <button type="button" class="position-mobile-summary" aria-expanded="false" aria-controls="mobile-position-details-${p.id}" onclick="toggleMobilePositionCard('${p.id}')">
@@ -1772,7 +1788,8 @@ function renderPositions() {
         <div><div class="position-mobile-detail-label">Cours</div><div class="position-mobile-detail-value">${fmtPrice(p.current)}</div></div>
         ${syncBadge(p) ? `<div class="position-mobile-sync">${syncBadge(p)}</div>` : ''}
         <div class="position-mobile-actions">
-          <button type="button" class="btn" onclick="openEditPosition('${p.id}')">Modifier</button>
+          <button type="button" class="btn" onclick="openEditPosition('${p.id}')">Acheter / corriger</button>
+          <button type="button" class="btn" onclick="openSellPosition('${p.id}')">Vendre</button>
           <button type="button" class="btn btn-sell" onclick="deletePosition('${p.id}')">Supprimer</button>
         </div>
       </div>
@@ -2005,7 +2022,7 @@ function renderSummary() {
     tp.style.animation = 'countUp 0.4s ease both';
   }
   tp.textContent = newPnlText;
-  tp.className='wealth-metric-value '+(totalPnl>=0?'gain-col':'loss-col');
+  tp.className='wealth-metric-value'+(cost > 0 ? (totalPnl>=0?' gain-col':' loss-col') : '');
 
   // Dernière mise à jour des prix
   const luEl = document.getElementById('lastUpdateStat');
@@ -2032,8 +2049,9 @@ function renderAll() {
 // ─── TITRE NAVIGATEUR ────────────────────────────────────────────────────────
 function updateBrowserTitle() {
   const totalEl = document.getElementById('totalValue');
-  document.title = totalEl && totalEl.textContent !== '—'
-    ? totalEl.textContent + ' · Moobank'
+  // La valeur cible, pas le texte en cours d'animation.
+  document.title = totalEl && Number.isFinite(_lastRenderedTotal)
+    ? fmtEur(_lastRenderedTotal) + ' · Moobank'
     : 'Moobank — Patrimoine';
 }
 
@@ -2109,12 +2127,15 @@ function selectGoalEmoji(el, emoji) {
   el.classList.add('active');
 }
 
+let _savingGoal = false;
 async function saveGoal() {
+  if (_savingGoal) return;
   const name = document.getElementById('goal-name').value.trim();
   const target = parseFloat(document.getElementById('goal-target').value);
   if (!name || !target || target <= 0) { showToast('Nom et montant cible requis', 'error'); return; }
   const currentRaw = document.getElementById('goal-current').value;
-  const current = currentRaw !== '' ? parseFloat(currentRaw) : computeTotalPatrimoine();
+  const current = currentRaw !== '' ? parseFloat(currentRaw) : Math.round(computeTotalPatrimoine() * 100) / 100;
+  if (!(current >= 0)) { showToast('Le montant actuel ne peut pas être négatif', 'error'); return; }
   const editId = document.getElementById('goal-edit-id').value;
   let goal;
   let previousGoal = null;
@@ -2127,12 +2148,15 @@ async function saveGoal() {
     goal = { id: crypto.randomUUID(), name, target, current, emoji: selectedGoalEmoji, createdAt: Date.now() };
     goals.push(goal);
   }
+  _savingGoal = true;
   try { await persistGoals(goal); } catch(e) {
     console.error('[Moobank] saveGoal error:', e);
     if (editId && previousGoal) Object.assign(goal, previousGoal);
     else goals = goals.filter(g => g.id !== goal.id);
     showToast('Erreur : impossible de sauvegarder l’objectif.', 'error');
     return;
+  } finally {
+    _savingGoal = false;
   }
   closeGoalModal();
   renderGoals();
@@ -2202,7 +2226,7 @@ function renderGoals() {
             : `<span style="color:var(--text);font-weight:600">${fmtEur(g.current)}</span> <span style="color:var(--muted)">· encore ${fmtEur(remaining)}</span>`
           }
         </div>
-        <div style="font-family:'DM Mono',monospace;font-size:0.78rem;font-weight:600;color:${done ? 'var(--gain)' : 'var(--text)'}">${pct.toFixed(1)}%</div>
+        <div style="font-family:'DM Mono',monospace;font-size:0.78rem;font-weight:600;color:${done ? 'var(--gain)' : 'var(--text)'}">${fmt(pct, 1)} %</div>
       </div>
     </div>`;
   }).join('');
@@ -2223,9 +2247,9 @@ async function fetchEurUsd() {
     const changePct = prevRate ? (change / prevRate * 100) : 0;
     const el = document.getElementById('eurusd-rate');
     const ch = document.getElementById('eurusd-change');
-    if (el) el.textContent = rate.toFixed(4);
+    if (el) el.textContent = fmt(rate, 4);
     if (ch) {
-      ch.textContent = (changePct >= 0 ? '+' : '') + changePct.toFixed(2) + '%';
+      ch.textContent = (changePct >= 0 ? '+' : '') + fmt(changePct) + ' %';
       ch.style.color = changePct >= 0 ? 'var(--gain)' : 'var(--loss)';
     }
   } catch(e) {}
@@ -2255,14 +2279,17 @@ function isAllActive() {
 
 function toggleAll() {
   const types = [...new Set(accounts.map(a => a.type))];
-  filteredTypes = isAllActive() ? [] : [...types];
+  filteredTypes = [...types];
   renderFilterToggles(); renderSummary(); renderAllocation();
 }
 
 function toggleType(type) {
   ensureFilterInit();
-  if (filteredTypes.includes(type)) { filteredTypes = filteredTypes.filter(t => t !== type); }
-  else { filteredTypes.push(type); }
+  // Depuis « Tout », un toucher isole la poche ; ensuite on ajoute ou retire.
+  if (isAllActive()) filteredTypes = [type];
+  else if (filteredTypes.includes(type)) filteredTypes = filteredTypes.filter(t => t !== type);
+  else filteredTypes.push(type);
+  if (!filteredTypes.length) filteredTypes = getDefaultActiveTypes();
   renderFilterToggles(); renderSummary(); renderAllocation();
 }
 
@@ -2273,9 +2300,10 @@ function renderFilterToggles() {
   if (types.length === 0) { el.innerHTML = ''; return; }
   ensureFilterInit();
   const allActive = isAllActive();
+  // En « Tout », les poches ne sont pas surlignées : le geste « isoler » est lisible.
   const allToggle = `<button type="button" class="filter-toggle ${allActive ? 'active' : ''}" aria-pressed="${allActive}" onclick="toggleAll()" style="font-weight:600"><span class="ft-dot"></span>Tout</button>`;
   const typeToggles = types.map(type => {
-    const active = filteredTypes.includes(type);
+    const active = !allActive && filteredTypes.includes(type);
     return `<button type="button" class="filter-toggle ${active ? 'active' : ''}" aria-pressed="${active}" onclick="toggleType('${type}')"><span class="ft-dot"></span>${_esc(accountTypeLabel(type))}</button>`;
   }).join('');
   el.innerHTML = allToggle + typeToggles;
@@ -2314,7 +2342,6 @@ async function snapshotPatrimoine() {
   } else {
     patrimoineHistory.push({ date: today, value: val });
   }
-  if (patrimoineHistory.length > 730) patrimoineHistory = patrimoineHistory.slice(-730);
   try { await savePatrimoineHistory(); } catch(e) {
     console.error('[Moobank] snapshotPatrimoine error:', e);
     patrimoineHistory = _snapHistory;
@@ -2322,11 +2349,13 @@ async function snapshotPatrimoine() {
     return;
   }
   renderChart();
+  renderPeriodVariation();
 }
 
 // ─── CHART ────────────────────────────────────────────────────────────────────
 window.setChartPeriod = function(period, btn) {
   currentChartPeriod = period;
+  writePrefs({ period });
   document.querySelectorAll('.period-btn').forEach(b => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
   renderChart();
@@ -2486,7 +2515,7 @@ function renderChart() {
     }
     return;
   }
-  const pad = {top: 22, right: 18, bottom: 34, left: W < 480 ? 56 : 76};
+  const pad = {top: 22, right: 18, bottom: 34, left: W < 480 ? 62 : 76};
   const iw = W-pad.left-pad.right, ih = H-pad.top-pad.bottom, base = H-pad.bottom;
   const values = data.map(p => p.value), min = Math.min(...values), max = Math.max(...values);
   const margin = Math.max((max-min)*.16, Math.abs(max)*.002, 1);
@@ -2690,21 +2719,26 @@ function cancelAddPrel() {
   document.getElementById('prel-new-amount').value = '';
   document.getElementById('prel-new-split').value = '';
 }
+let _savingPrel = false;
 async function confirmAddPrel() {
+  if (_savingPrel) return;
   const name = document.getElementById('prel-new-name').value.trim();
   const amount = parseFloat(document.getElementById('prel-new-amount').value);
   const freq = document.getElementById('prel-new-freq').value;
   const cat = document.getElementById('prel-new-cat').value;
   const splitRaw = parseInt(document.getElementById('prel-new-split').value);
   const split = splitRaw >= 2 ? splitRaw : 1;
-  if (!name || !amount || amount <= 0) return alert('Nom et montant positif requis');
+  if (!name || !amount || amount <= 0) return showToast('Nom et montant positif requis', 'error');
   const _newPrel = { id: crypto.randomUUID(), name, amount, freq, cat, split };
   prelevements.push(_newPrel);
+  _savingPrel = true;
   try { await savePrelevement(_newPrel); } catch(e) {
     console.error('[Moobank] confirmAddPrel error:', e);
     prelevements = prelevements.filter(p => p.id !== _newPrel.id);
     showToast('Erreur : impossible d\'ajouter.', 'error');
     return;
+  } finally {
+    _savingPrel = false;
   }
   cancelAddPrel(); renderPrelevements();
 }
@@ -2721,7 +2755,9 @@ function editPrel(id) {
   if (!p) return;
   const row = document.getElementById('prel-row-' + id);
   const safeName = _esc(p.name);
-  row.innerHTML = `<td colspan="5" style="padding:8px 10px">
+  // Sur mobile deux colonnes sont masquées : un colspan de 5 déformerait le tableau.
+  const columns = window.matchMedia('(max-width: 820px)').matches ? 3 : 5;
+  row.innerHTML = `<td colspan="${columns}" style="padding:8px 10px">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <input class="prel-input prel-input-name" type="text" id="prel-edit-name-${id}" value="${safeName}" placeholder="Nom">
       <input class="prel-input prel-input-amount" type="number" id="prel-edit-amount-${id}" value="${p.amount}" step="any" min="0" placeholder="Montant">
@@ -2797,7 +2833,7 @@ function renderPrelevements() {
         <div style="display:flex;align-items:center">
           <span style="font-weight:600;font-size:0.8rem">${_esc(p.name)}</span>${shareHtml}
         </div>
-        <div style="font-size:0.62rem;color:var(--muted);margin-top:1px">${catLabel}</div>
+        <div style="font-size:0.62rem;color:var(--muted);margin-top:1px">${_esc(catLabel)}<span class="prel-freq-mobile"> · ${_esc(p.freq)}</span></div>
       </td>
       <td style="padding:8px 10px;color:var(--muted);font-size:0.68rem;white-space:nowrap">
         <span style="background:rgba(255,255,255,0.05);padding:2px 6px;border-radius:3px">${p.freq}</span>
@@ -2865,6 +2901,18 @@ document.addEventListener('keydown', (e) => {
 
   }
 
+  // Entrée valide la saisie en cours, comme dans un formulaire.
+  if (e.key === 'Enter' && !e.defaultPrevented && !e.repeat && e.target.tagName === 'INPUT') {
+    const scope = e.target.closest('.modal-overlay.open, #prelAddRow, [id^="prel-row-"]');
+    const submit = scope && scope.id !== 'historyImportModal' &&
+      scope.querySelector('.form-actions .btn-primary, .btn-primary');
+    if (submit) {
+      e.preventDefault();
+      if (!submit.disabled) submit.click();
+      return;
+    }
+  }
+
   // Maintenir le focus dans la boîte de dialogue ouverte.
   if (e.key === 'Tab') {
     const openOverlay = document.querySelector('.modal-overlay.open');
@@ -2886,6 +2934,10 @@ document.addEventListener('keydown', (e) => {
 
   // Ignorer les autres raccourcis si focus dans un champ de saisie.
   if (['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return;
+
+  // Ne jamais détourner Ctrl/Cmd/Alt (recharger, chercher dans la page…), ni
+  // agir tant que l'application n'est pas ouverte (écran de connexion).
+  if (e.ctrlKey || e.metaKey || e.altKey || !currentUser) return;
 
   // N : nouvelle position
   if (e.key === 'n' || e.key === 'N') {
@@ -2912,8 +2964,10 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === '/' || e.key === 'f' || e.key === 'F') && !document.querySelector('.modal-overlay.open')) {
     const searchInput = document.getElementById('posSearch');
     if (searchInput) {
-      searchInput.focus();
       e.preventDefault();
+      if (currentTabName !== 'details') document.getElementById('nav-details')?.click();
+      switchPosTab('pos');
+      setTimeout(() => searchInput.focus(), TIMING_TAB_TRANSITION + 30);
     }
   }
 });
@@ -2936,6 +2990,47 @@ document.addEventListener('click', e => {
   setTimeout(() => r.remove(), TIMING_TOAST_FADE + 200); // ~500ms ripple
 });
 // ─── INIT ─────────────────────────────────────────────────────────────────────
+// Réglages de confort mémorisés sur l'appareil, séparés par utilisateur.
+const PREFS_PREFIX = 'moobank:view:';
+
+function readPrefs() {
+  try { return JSON.parse(localStorage.getItem(PREFS_PREFIX + currentUser?.id) || '{}') || {}; }
+  catch (_) { return {}; }
+}
+
+function writePrefs(patch) {
+  if (!currentUser?.id) return;
+  try { localStorage.setItem(PREFS_PREFIX + currentUser.id, JSON.stringify({ ...readPrefs(), ...patch })); }
+  catch (_) {}
+}
+
+function saveTrajectoryPrefs() {
+  writePrefs({
+    years: document.getElementById('sim-years')?.value,
+    inflation: document.getElementById('sim-inflation')?.value,
+    rates: simRateOverrides,
+  });
+}
+
+function restoreViewPreferences() {
+  const prefs = readPrefs();
+  if (['1S', '1M', '3M', '1A', 'Tout'].includes(prefs.period)) currentChartPeriod = prefs.period;
+  document.querySelectorAll('#chartPeriods .period-btn').forEach(b =>
+    b.classList.toggle('active', b.textContent.trim() === currentChartPeriod));
+  const years = document.getElementById('sim-years');
+  const inflation = document.getElementById('sim-inflation');
+  years.value = Number(prefs.years) >= 1 ? prefs.years : '20';
+  inflation.value = prefs.inflation !== undefined && Number(prefs.inflation) >= 0 ? prefs.inflation : '2';
+  simRateOverrides = {};
+  Object.entries(prefs.rates || {}).forEach(([type, rate]) => {
+    if (Number.isFinite(rate)) simRateOverrides[type] = rate;
+  });
+  _simControlsSignature = null;
+  let tab = null;
+  try { tab = sessionStorage.getItem('moobank:tab'); } catch (_) {}
+  if (tab && tab !== currentTabName) document.getElementById('nav-' + tab)?.click();
+}
+
 function clearLoadedSession() {
   // État en mémoire uniquement ; aucune suppression en base ou de jeton SDK.
   closeMobileActions();
@@ -2948,6 +3043,7 @@ function clearLoadedSession() {
   currentUser = null;
   _appReadyTask = null;
   accounts = []; positions = []; prelevements = []; transactions = []; patrimoineHistory = []; goals = [];
+  posAccountFilter = null;
   simContributionPlan = {};
   simContributionPlanUserId = null;
   _simControlsSignature = null;
@@ -3013,6 +3109,7 @@ function initApp(user) {
       document.getElementById('loadingOverlay').classList.add('hidden');
       document.getElementById('loginScreen').classList.add('hidden');
       document.getElementById('mainApp').classList.remove('hidden');
+      restoreViewPreferences();
       renderAll();
       renderPrelevements();
       renderGoals();
@@ -3040,6 +3137,7 @@ function initApp(user) {
         document.getElementById('loginScreen').classList.add('hidden');
         document.getElementById('mainApp').classList.remove('hidden');
         setCachedDataMode(true, cached.savedAt);
+        restoreViewPreferences();
         renderAll();
         renderPrelevements();
         renderGoals();
@@ -3406,6 +3504,7 @@ function simSetRate(type, rawValue) {
   if (!Number.isFinite(rate)) return;
   simRateOverrides[type] = Math.max(-50, Math.min(100, rate));
   simUpdate();
+  saveTrajectoryPrefs();
 }
 
 function simNormalizeRate(input) {
@@ -3415,6 +3514,7 @@ function simNormalizeRate(input) {
   else simRateOverrides[type] = Math.max(-50, Math.min(100, parsed));
   if (input) input.value = simAssumption(type).rate;
   simUpdate();
+  saveTrajectoryPrefs();
 }
 
 function simResetRates() {
@@ -3426,6 +3526,7 @@ function simResetRates() {
   const inflationInput = document.getElementById('sim-inflation');
   if (inflationInput) inflationInput.value = '2';
   simUpdate();
+  saveTrajectoryPrefs();
 }
 
 function simMonthlyContributionsByType(buckets) {
@@ -3446,7 +3547,10 @@ function simComputePortfolio(buckets, monthlyByType, years, scenario) {
 let _simUpdateTimer = null;
 function simUpdateDebounced() {
   clearTimeout(_simUpdateTimer);
-  _simUpdateTimer = setTimeout(simUpdate, TIMING_SIM_DEBOUNCE);
+  _simUpdateTimer = setTimeout(() => {
+    simUpdate();
+    saveTrajectoryPrefs();
+  }, TIMING_SIM_DEBOUNCE);
 }
 
 window.setTrajectoryYears = function setTrajectoryYears(years, button) {
@@ -3455,6 +3559,7 @@ window.setTrajectoryYears = function setTrajectoryYears(years, button) {
   input.value = String(years);
   document.querySelectorAll('.trajectory-year-btn').forEach(item => item.classList.toggle('active', item === button));
   simUpdate();
+  saveTrajectoryPrefs();
 };
 
 function syncTrajectoryYearButtons(years) {
@@ -3475,7 +3580,7 @@ function simRenderScenario(prefix, result, weightedRate) {
   if (interestEl) interestEl.textContent = simSignedFmt(result.totalInterest) + ' de rendement';
   if (passiveEl) passiveEl.textContent = simSignedFmt(result.monthlyGrowth) + '/mois';
   const multiplier = result.totalInvested > 0 ? result.final / result.totalInvested : 0;
-  if (multEl) multEl.textContent = result.totalInvested > 0 ? '×' + multiplier.toFixed(2) + ' le capital investi' : '—';
+  if (multEl) multEl.textContent = result.totalInvested > 0 ? '×' + fmt(multiplier) + ' le capital investi' : '—';
   if (investedEl) investedEl.textContent = result.totalInvested > 0 ? simFmt(result.totalInvested) : '—';
 }
 
@@ -3551,7 +3656,7 @@ function simUpdate() {
   document.getElementById('sim-legend-monthly').textContent = simFmt(totalMonthly) + ' (' + pMonthly.toFixed(0) + '%)';
   const interestLegend = document.getElementById('sim-legend-interest');
   if (interestLegend) {
-    interestLegend.textContent = simSignedFmt(totalInterest) + ' (' + (totalInvested > 0 ? (totalInterest / totalInvested * 100).toFixed(0) : 0) + '%)';
+    interestLegend.textContent = simSignedFmt(totalInterest) + (totalInterest >= 0 ? ' (' + pInterest.toFixed(0) + '%)' : '');
     interestLegend.style.color = totalInterest >= 0 ? 'var(--gain)' : 'var(--loss)';
   }
   simRenderBreakdown(resReal);
@@ -3742,6 +3847,11 @@ function simHideTooltip() {
   if (ch) ch.style.opacity = '0';
 }
 
+// Au doigt, il n'y a pas de « sortie de survol » : toucher ailleurs referme.
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest?.('#sim-graph-wrap')) simHideTooltip();
+});
+
 function simTooltip3(e, year, pess, real, opti, invested) {
   const tt = document.getElementById('sim-tooltip');
   const svgEl = document.getElementById('sim-svg');
@@ -3814,6 +3924,7 @@ function simTooltip3(e, year, pess, real, opti, invested) {
     let top = relY - ttH - margin;
     if (left + ttW > svgRect.width - 4) left = relX - ttW - margin;
     if (top < 4) top = relY + margin;
+    top = Math.min(top, svgRect.height - ttH - 4); // jamais rogné par le cadre
     tt.style.left = Math.max(4, left) + 'px';
     tt.style.top  = Math.max(4, top)  + 'px';
   });
@@ -3822,7 +3933,7 @@ function simTooltip3(e, year, pess, real, opti, invested) {
 
 
 // ─── TRI POSITIONS ────────────────────────────────────────────────────────────
-let posSort = { key: null, asc: false };
+let posSort = { key: 'value', asc: false };
 function sortPositions(key) {
   posSort.asc = posSort.key === key ? !posSort.asc : false;
   posSort.key = key;
@@ -3832,9 +3943,15 @@ function sortPositions(key) {
   if (iconEl) { iconEl.textContent = posSort.asc ? '↑' : '↓'; iconEl.closest('th').classList.add('sorted'); }
   renderPositions();
 }
+function setMobileSort(value) {
+  const [key, dir] = value.split(':');
+  posSort = { key, asc: dir === 'asc' };
+  renderPositions();
+}
 function getSortedPositions() {
   if (!posSort.key) return positions;
   return [...positions].sort((a, b) => {
+    if (posSort.key === 'name') return a.symbol.localeCompare(b.symbol);
     let va, vb;
     if (posSort.key === 'qty')     { va = a.qty; vb = b.qty; }
     else if (posSort.key === 'current') { va = a.current; vb = b.current; }
@@ -3938,11 +4055,12 @@ async function confirmEditPosition() {
   const p = positions.find(p => p.id === editingPositionId);
   if (!p) return;
   const t = computeEditTarget();
-  if (!t) return alert(editMode === 'buy' ? 'Renseigne les titres achetés et le prix d\'achat' : 'Quantité invalide');
-  if (t.error) return alert(t.error);
+  if (!t) return showToast(editMode === 'buy' ? 'Renseignez les titres achetés et le prix d’achat' : 'Quantité invalide', 'error');
+  if (t.error) return showToast(t.error, 'error');
   const qty = t.qty, price = t.price;
-  if (!qty || qty <= 0) return alert('Quantité invalide');
+  if (!qty || qty <= 0) return showToast('Quantité invalide', 'error');
   const btn = document.getElementById('editPositionSaveBtn');
+  if (btn.disabled) return;
   btn.disabled = true;
   const oldQty = p.qty, oldPrice = p.price;
   const previous = { ...p };
@@ -3971,12 +4089,11 @@ async function confirmEditPosition() {
     return;
   }
   Object.assign(p, target);
-  transactions.unshift(tx); if (transactions.length > 500) transactions.length = 500;
+  transactions.unshift(tx);
   btn.disabled = false;
   closeEditPosition();
-  renderPositions(); renderAllocation(); renderSummary();
-  if (typeof renderTransactions === 'function') renderTransactions();
-  refreshProjectionIfActive();
+  afterPortfolioChange();
+  renderTransactions();
   showToast('✅ Position mise à jour', 'success');
 }
 
@@ -4057,6 +4174,6 @@ window.App.authRecoveryVersion = '2026-08-28.1';
 for (const k of ['openMobileActions', 'closeMobileActions', 'runMobileAction']) {
   window.App[k] = window[k];
 }
-for (const k of ['addAccount', 'cancelAddPrel', 'cancelLivretEdit', 'closeEditPosition', 'closeGoalModal', 'closeModal', 'confirmAddPrel', 'confirmEditPosition', 'confirmEditPrel', 'confirmLivretSolde', 'confirmPosition', 'deleteAccount', 'deleteGoal', 'deletePosition', 'deletePrel', 'editGoal', 'editLivretSolde', 'editPrel', 'exportDataBackup', 'openAddGoal', 'openAddPrel', 'openEditPosition', 'openModal', 'refreshAllPrices', 'renderPrelevements', 'retryCachedDataSync', 'saveGoal', 'selectGoalEmoji', 'selectTickerByIndex', 'setAllocationMode', 'setEditMode', 'updateEditPreview', 'setChartPeriod', 'setPosSide', 'setTrajectoryYears', 'signOut', 'simNormalizeContribution', 'simNormalizeRate', 'simResetContributions', 'simResetRates', 'simSetContribution', 'simSetRate', 'sortPositions', 'switchPosTab', 'switchTab', 'toggleAll', 'toggleMobilePositionCard', 'toggleType']) {
+for (const k of ['addAccount', 'cancelAddPrel', 'closeEditPosition', 'closeGoalModal', 'closeModal', 'confirmAddPrel', 'confirmEditPosition', 'confirmEditPrel', 'confirmPosition', 'deleteAccount', 'deleteGoal', 'deletePosition', 'deletePrel', 'editGoal', 'editAccount', 'deleteEditedAccount', 'filterPositionsByAccount', 'openSellPosition', 'sellAll', 'setMobileSort', 'editPrel', 'exportDataBackup', 'openAddGoal', 'openAddPrel', 'openEditPosition', 'openModal', 'refreshAllPrices', 'renderPrelevements', 'retryCachedDataSync', 'saveGoal', 'selectGoalEmoji', 'selectTickerByIndex', 'setAllocationMode', 'setEditMode', 'updateEditPreview', 'setChartPeriod', 'setPosSide', 'setTrajectoryYears', 'signOut', 'simNormalizeContribution', 'simNormalizeRate', 'simResetContributions', 'simResetRates', 'simSetContribution', 'simSetRate', 'sortPositions', 'switchPosTab', 'switchTab', 'toggleAll', 'toggleMobilePositionCard', 'toggleType']) {
   if (typeof window[k] === 'function') window.App[k] = window[k];
 }

@@ -1,3 +1,29 @@
+# Version 2.7.0 — ergonomie et correctifs
+
+## Ergonomie
+- Vente depuis la ligne d’une position (titre et compte préremplis) et « Tout vendre ».
+- Compte : un toucher filtre ses positions, ✏️ ouvre nom, solde et suppression.
+- Tri des positions sur mobile ; plus grosse valeur en premier par défaut.
+- Filtres : depuis « Tout », un toucher isole la poche.
+- Période du graphique, horizon, inflation, rendements et onglet mémorisés.
+- Entrée valide les formulaires ; « Mouvements du jour » indique l’effet en euros sur vos lignes.
+
+## Correctifs
+- Ctrl/Cmd+R, +F, +N n’étaient plus utilisables ; raccourcis actifs sur l’écran de connexion.
+- Cartes de comptes non actualisées après modification ou suppression d’une position.
+- Point du jour non mis à jour après une opération.
+- Double toucher : objectif ou prélèvement enregistré deux fois.
+- Recherche de titre abandonnée trop tôt ; résultats périmés ; aide « Max » restant à l’achat.
+- Pourcentages de composition de la trajectoire ; titre d’onglet en retard d’une valeur.
+- Historique et mouvements tronqués en mémoire après une opération.
+- Import : texte collé non analysé, dates futures.
+- Démarrage hors ligne impossible (bibliothèque Supabase non mise en cache).
+- Mobile : bouton Actualiser débordant, fréquence des prélèvements masquée.
+
+Aucune modification du schéma Supabase.
+
+---
+
 # Version 2.6.2 — Correctifs de fiabilité
 
 - Plus de taux de change de secours inventé ; variation du jour en euros.

@@ -1,4 +1,4 @@
-const APP_VERSION = '2.6.2';
+const APP_VERSION = '2.7.0';
 const CACHE_PREFIX = 'moobank-shell-';
 const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}`;
 const versioned = path => `${path}?v=${APP_VERSION}`;
@@ -19,11 +19,17 @@ const APP_SHELL = [
   './icon-512.png'
 ];
 
+// Sans cette bibliothèque, l'application ne démarre pas hors ligne. L'URL porte
+// sa version : elle peut être servie depuis le cache sans risque.
+const SUPABASE_SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.115.0';
+
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(
-      APP_SHELL.map(url => new Request(url, { cache: 'reload' }))
-    ))
+    caches.open(CACHE_NAME).then(async cache => {
+      await cache.addAll(APP_SHELL.map(url => new Request(url, { cache: 'reload' })));
+      // Une panne du CDN ne doit pas bloquer la mise à jour.
+      await cache.add(new Request(SUPABASE_SDK, { mode: 'cors' })).catch(() => {});
+    })
   );
 });
 
@@ -46,6 +52,16 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+  if (request.url === SUPABASE_SDK) {
+    event.respondWith(caches.match(SUPABASE_SDK).then(cached => cached || fetch(request).then(response => {
+      if (response.ok) {
+        const copy = response.clone();
+        event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(SUPABASE_SDK, copy)));
+      }
+      return response;
+    })));
+    return;
+  }
   if (url.origin !== self.location.origin) return;
 
   const pathname = url.pathname;

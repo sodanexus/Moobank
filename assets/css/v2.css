@@ -1007,3 +1007,28 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .wealth-start-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 7px rgba(85,230,177,.1); margin-bottom: 8px; }
 @media(max-width:480px) { #chartWrap { min-height: 250px; } }
 @media(prefers-reduced-motion:reduce) { #chartPeriods .period-btn, #chartTooltip, #chartCursor { transition: none; } }
+
+/* 2.7 — ergonomie */
+.account-card { position: relative; padding: 0; }
+.account-main { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 100%; height: 100%; padding: 16px; border: 0; border-radius: inherit; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.account-main .account-type { max-width: calc(100% - 34px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-card .account-edit { position: absolute; top: 8px; right: 8px; }
+.account-card.selected { border-color: var(--accent); }
+.link-btn { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.link-btn.danger { margin-top: 4px; color: var(--loss); font-size: .78rem; min-height: 36px; }
+.link-btn.hidden, .pos-account-chip.hidden { display: none; }
+.pos-account-chip { flex: none; min-height: 42px; padding: 0 14px; border: 1px solid var(--accent); border-radius: 11px; background: transparent; color: var(--accent); font: 600 .75rem 'Inter', sans-serif; cursor: pointer; }
+#pos-panel .pos-search-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#pos-panel .pos-search-container { flex: 1 1 220px; }
+.pos-sort-select { display: none; }
+.position-row-actions .row-action { color: var(--text); }
+.sim-contribution-row { text-transform: none; letter-spacing: normal; }
+.prel-freq-mobile { display: none; }
+@media (max-width: 820px) {
+  .account-main { padding: 12px; }
+  #tab-details .card-header > div:first-child { min-width: 0; }
+  #refreshBtn { max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .7rem; padding-inline: 10px; }
+  .pos-sort-select { display: block; flex: 1 1 100%; min-height: 42px; padding: 0 10px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface2); color: var(--text); }
+  .prel-freq-mobile { display: inline; }
+  .position-mobile-actions { flex-wrap: wrap; }
+}

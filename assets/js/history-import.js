@@ -89,8 +89,8 @@ function parseLocaleAmount(raw) {
 
 function parseHiPaste() {
   const raw = document.getElementById('hiPaste').value.trim();
-  if (!raw) return;
   hiParsedRows = [];
+  if (!raw) return;
   const lines = raw.split('\n');
   const errors = [];
 
@@ -172,12 +172,20 @@ async function saveHistoryImport() {
       if (d && !isNaN(v) && v > 0) rows.push({ date: d, value: v });
     });
   } else {
+    parseHiPaste(); // toujours le texte affiché, même sans « Analyser »
     rows = [...hiParsedRows];
   }
 
   if (!rows.length) {
     statusEl.style.color = 'var(--loss)';
     statusEl.textContent = '⚠️ Aucune donnée valide à enregistrer.';
+    btn.disabled = false;
+    return;
+  }
+
+  if (rows.some(r => r.date > parisDateKey())) {
+    statusEl.style.color = 'var(--loss)';
+    statusEl.textContent = '⚠️ Une date est dans le futur — corrigez-la avant d’enregistrer.';
     btn.disabled = false;
     return;
   }
