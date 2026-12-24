@@ -1526,9 +1526,6 @@ async function refreshAllPrices() {
   if (btn) {
     btn.disabled = true;
     // lance l'anim glow (et la relance même si on refresh 2 fois de suite)
-    btn.classList.remove('refresh-animate');
-    void btn.offsetWidth; // reset animation
-    btn.classList.add('refresh-animate');
     if (badge) badge.textContent = 'Actualisation…';
   }
 
@@ -1619,7 +1616,6 @@ async function refreshAllPrices() {
     _isRefreshing = false;
     if (btn) {
       btn.disabled = false;
-      btn.classList.remove('refresh-animate');
     }
   }
 }
@@ -1672,7 +1668,7 @@ function renderAccounts() {
     const action = fixed ? `editAccount('${a.id}')` : `filterPositionsByAccount('${a.id}')`;
     const hint = fixed ? 'Modifier le solde' : selected ? 'Afficher toutes les positions' : 'Voir ses positions';
     const perfHtml = !perf ? '' : `<div class="account-perf" style="color:${perf.value >= 0 ? 'var(--gain)' : 'var(--loss)'}">${perf.value >= 0 ? '+' : ''}${fmtEur(perf.value)} (${perf.value >= 0 ? '+' : ''}${fmt(perf.pct)} %)</div>`;
-    return `<div class="account-card${selected ? ' selected' : ''}" style="animation:popIn 0.4s cubic-bezier(0.34,1.4,0.64,1) ${idx * 0.06}s both">
+    return `<div class="account-card${selected ? ' selected' : ''}" style="--i:${Math.min(idx,8)}">
       <button type="button" class="account-main" onclick="${action}" title="${hint}"${fixed ? '' : ` aria-pressed="${selected}"`}>
         <span class="account-type">${_esc(a.name)}</span>
         <span class="tag ${tagClass(a.type)}">${_esc(accountTypeLabel(a.type))}</span>
@@ -1748,7 +1744,7 @@ function renderPositions() {
     const mobilePnl = pct === null
       ? '<span style="color:var(--muted)">PRU inconnu</span>'
       : `<span style="color:${color}">${pnl>=0?'+':''}${fmtEur(pnl)} · ${pct>=0?'+':''}${fmt(pct)}%</span>`;
-    const row = `<tr style="animation:rowIn 0.3s ease ${i * 0.04}s both" data-pid="${p.id}">
+    const row = `<tr style="--i:${Math.min(i,8)}" data-pid="${p.id}">
       <td><div class="ticker-sym">${_esc(p.symbol)}</div><div class="ticker-name">${_esc(p.name||'')}</div>${syncBadge(p)}</td>
       <td style="font-size:0.75rem">${_esc(getAccountName(p.accountId))}</td>
       <td><span class="tag ${tagClass(type)}">${_esc(typeLabel)}</span></td>
@@ -1993,7 +1989,7 @@ function renderSummary() {
         totalEl.textContent = fmtEur(total);
         if (total > prevNum) {
           totalEl.style.animation = 'none';
-          requestAnimationFrame(() => { totalEl.style.animation = 'glowPulse 1s ease'; });
+          requestAnimationFrame(() => { totalEl.style.animation = 'mb-glow 1s var(--ease)'; });
         }
       }
     };
@@ -2009,7 +2005,7 @@ function renderSummary() {
   const newPnlText = cost > 0 ? ((totalPnl>=0?'+':'')+fmtEur(totalPnl)+' ('+(totalPnl>=0?'+':'')+fmt(totalPnlPct)+'%)') : '—';
   if (tp.textContent !== newPnlText) {
     tp.style.animation = 'none'; tp.offsetHeight;
-    tp.style.animation = 'countUp 0.4s ease both';
+    tp.style.animation = 'mb-fade var(--dur-3) var(--ease)';
   }
   tp.textContent = newPnlText;
   tp.className='wealth-metric-value'+(cost > 0 ? (totalPnl>=0?' gain-col':' loss-col') : '');
@@ -2192,7 +2188,7 @@ function renderGoals() {
     const remaining = Math.max(0, g.target - g.current);
     const done = pct >= 100;
     const barColor = done ? 'var(--gain)' : pct > 60 ? '#ffb400' : 'var(--accent2)';
-    return `<div class="goal-card" style="animation:slideInRight 0.35s cubic-bezier(0.34,1.2,0.64,1) ${idx*0.07}s both">
+    return `<div class="goal-card" style="--i:${Math.min(idx,8)}">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:4px">
         <div style="display:flex;align-items:center;gap:8px">
           <span style="font-size:1.4rem">${g.emoji || '🎯'}</span>
@@ -2682,7 +2678,7 @@ function renderTransactions() {
       detail = `${tx.qty} × ${fmtPrice(tx.price)} · ${_esc(tx.accountName)}`;
       valHtml = `<div class="tx-val" style="color:${iconColor}">${isBuy ? '+' : '-'}${fmtEur(val)}</div>`;
     }
-    return `<div class="tx-item" style="animation-delay:${delay}ms">
+    return `<div class="tx-item" style="--i:${Math.min(delay/40,8)}">
       <div class="tx-icon ${iconClass}" style="color:${iconColor};${isEdit ? 'background:rgba(0,112,243,0.1);font-size:0.8rem' : ''}">${icon}</div>
       <div class="tx-info">
         <div class="tx-sym">${_esc(tx.symbol)}${isEdit ? ' <span style="font-size:0.62rem;color:var(--accent2);background:rgba(0,112,243,0.12);padding:1px 5px;border-radius:3px;font-weight:500">MODIF</span>' : ''}</div>
@@ -2967,18 +2963,6 @@ function switchTabByIndex(i) {
   if (btns[i]) btns[i].click();
 }
 
-// ─── RIPPLE EFFECT ───────────────────────────────────────────────────────────
-document.addEventListener('click', e => {
-  const btn = e.target.closest('.btn');
-  if (!btn || btn.disabled) return;
-  const r = document.createElement('span');
-  r.className = 'btn-ripple';
-  const rect = btn.getBoundingClientRect();
-  r.style.left = (e.clientX - rect.left) + 'px';
-  r.style.top  = (e.clientY - rect.top)  + 'px';
-  btn.appendChild(r);
-  setTimeout(() => r.remove(), TIMING_TOAST_FADE + 200); // ~500ms ripple
-});
 // ─── INIT ─────────────────────────────────────────────────────────────────────
 // Réglages de confort mémorisés sur l'appareil, séparés par utilisateur.
 const PREFS_PREFIX = 'moobank:view:';

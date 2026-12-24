@@ -1,4 +1,4 @@
-const APP_VERSION = '2.7.1';
+const APP_VERSION = '2.8.0';
 const CACHE_PREFIX = 'moobank-shell-';
 const CACHE_NAME = `${CACHE_PREFIX}${APP_VERSION}`;
 const versioned = path => `${path}?v=${APP_VERSION}`;
@@ -9,11 +9,13 @@ const APP_SHELL = [
   versioned('./manifest.json'),
   versioned('./assets/css/app.css'),
   versioned('./assets/css/v2.css'),
+  versioned('./assets/css/motion.css'),
   './assets/brand/moobank-mark.svg',
   versioned('./assets/js/core.js'),
   versioned('./assets/js/trajectory-core.js'),
   versioned('./assets/js/app.js'),
   versioned('./assets/js/history-import.js'),
+  versioned('./assets/js/motion.js'),
   './apple-touch-icon.png',
   './icon-192.png',
   './icon-512.png'

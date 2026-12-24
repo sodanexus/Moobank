@@ -203,7 +203,7 @@ body::before {
   transform: translateY(-8px) scale(.98);
   transform-origin: top right;
   opacity: 0;
-  transition: transform .2s cubic-bezier(.22, 1, .36, 1), opacity .16s ease;
+  transition: transform var(--dur-2) var(--ease), opacity var(--dur-1) var(--ease);
 }
 .mobile-actions-overlay.open .mobile-actions-sheet { transform: translateY(0) scale(1); opacity: 1; }
 .mobile-actions-handle { display: none; }
@@ -417,7 +417,7 @@ body::before {
   font-size: .76rem;
   font-weight: 620;
   line-height: 1.35;
-  transition: color .16s ease;
+  transition: color var(--dur-1) var(--ease);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
@@ -655,7 +655,7 @@ td { padding-top: 12px; padding-bottom: 12px; }
 .trajectory-chart-body { padding: 10px 8px 2px; }
 .trajectory-graph-wrap { position: relative; width: 100%; height: 300px; overflow: visible; }
 .trajectory-graph-wrap svg { position: relative; z-index: 1; display: block; width: 100%; height: 300px; overflow: visible; }
-.trajectory-tooltip { position: absolute; z-index: 20; pointer-events: none; opacity: 0; transform: translateY(4px) scale(.97); transition: opacity .15s, transform .15s; }
+.trajectory-tooltip { position: absolute; z-index: 20; pointer-events: none; opacity: 0; transform: translateY(4px) scale(.97); transition: opacity var(--dur-1), transform var(--dur-1); }
 #sim-projected-breakdown { display: none !important; }
 .trajectory-chart-legend { display: flex; gap: 14px; color: var(--muted); font-size: .67rem; }
 .trajectory-chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
@@ -778,7 +778,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
     line-height: 1.15;
     text-align: center;
     touch-action: manipulation;
-    transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+    transition: color var(--motion-fast) var(--ease), background-color var(--motion-fast) var(--ease);
     transform: none !important;
   }
   .navigation-bar .tab-btn svg,
@@ -859,7 +859,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
   .position-mobile-values { text-align: right; }
   .position-mobile-value { font: 650 .79rem 'DM Mono', monospace; white-space: nowrap; }
   .position-mobile-pnl { margin-top: 4px; font: 600 .64rem 'DM Mono', monospace; white-space: nowrap; }
-  .position-mobile-chevron { width: 17px; height: 17px; color: var(--muted); transition: transform var(--motion-fast) var(--motion-ease); }
+  .position-mobile-chevron { width: 17px; height: 17px; color: var(--muted); transition: transform var(--motion-fast) var(--motion-var(--ease)); }
   .position-mobile-card.expanded .position-mobile-chevron { transform: rotate(180deg); }
   .position-mobile-details {
     display: grid;
@@ -940,7 +940,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
   padding: max(18px, var(--safe-top)) max(18px, var(--safe-right)) max(18px, var(--safe-bottom)) max(18px, var(--safe-left));
   background: rgba(3, 8, 10, .68);
   opacity: 0;
-  transition: opacity var(--motion-fast) ease;
+  transition: opacity var(--motion-fast) var(--ease);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
 }
@@ -993,13 +993,13 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .wealth-end, .wealth-end-halo { fill: currentColor; }
 .wealth-end-halo { opacity: .12; }
 .wealth-selection { fill: var(--surface); stroke: currentColor; stroke-width: 2.5; }
-#chartCursor { pointer-events: none; background: none; border-left: 1px dashed var(--muted); transition: opacity .12s; }
-#chartTooltip { pointer-events: none; width: max-content; max-width: min(290px, calc(100% - 12px)); padding: 12px 15px; background: rgba(16,24,28,.96); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: 0 12px 36px rgba(0,0,0,.25); backdrop-filter: blur(12px); transform: translateX(-50%); transition: opacity .12s; white-space: normal; }
+#chartCursor { pointer-events: none; background: none; border-left: 1px dashed var(--muted); transition: opacity var(--dur-1); }
+#chartTooltip { pointer-events: none; width: max-content; max-width: min(290px, calc(100% - 12px)); padding: 12px 15px; background: rgba(16,24,28,.96); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: 0 12px 36px rgba(0,0,0,.25); backdrop-filter: blur(12px); transform: translateX(-50%); transition: opacity var(--dur-1); white-space: normal; }
 #chartTooltip .tt-date { color: var(--muted); font-size: .68rem; }
 #chartTooltip .tt-val { font-size: 1.05rem; margin: 4px 0; letter-spacing: -.025em; }
 #chartTooltip .tt-delta { font-size: .62rem; line-height: 1.5; }
 .wealth-chart-note { min-height: 24px; padding: 8px 2px 0; color: var(--muted); font-size: .62rem; line-height: 1.5; }
-#chartPeriods .period-btn { min-width: 36px; min-height: 36px; transition: background-color .18s ease, color .18s ease, box-shadow .18s ease, transform .18s ease; }
+#chartPeriods .period-btn { min-width: 36px; min-height: 36px; transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease), transform var(--dur-1) var(--ease); }
 #chartPeriods .period-btn.active { color: var(--accent); background: rgba(85,230,177,.1); box-shadow: inset 0 0 0 1px rgba(85,230,177,.15); }
 #chartPeriods .period-btn:active { transform: scale(.94); }
 .chart-single-point { min-height: 250px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: .76rem; text-align: center; }
